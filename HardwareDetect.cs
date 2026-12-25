@@ -1,5 +1,6 @@
 // TaskMgr — 仿 Windows 11 任务管理器（性能页）
-// Copyright © 2026 yumiqiye. All rights reserved.
+// Copyright (c) 2026 yumiqiye
+// SPDX-License-Identifier: MIT
 
 using System.Diagnostics;
 using System.Globalization;

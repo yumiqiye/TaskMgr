@@ -1,9 +1,21 @@
-Copyright © 2026 yumiqiye. All rights reserved.
+MIT License
 
-本软件及其源代码（以下简称“本项目”）的版权归 yumiqiye 所有。
-未经版权所有者书面许可，任何单位或个人不得复制、修改、分发、再许可或用于商业用途。
+Copyright (c) 2026 yumiqiye
 
-本项目按“现状”提供，不附带任何明示或暗示的担保，包括但不限于适销性、特定用途适用性及不侵权的保证。
-在任何情况下，版权所有者不对因使用或无法使用本项目而产生的任何直接、间接、偶然、特殊或后果性损失承担责任。
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
 
-本项目为界面复刻/学习演示用途，与 Microsoft 无关；Windows、Windows 11、任务管理器等名称与图标的相关权利归 Microsoft 所有。
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

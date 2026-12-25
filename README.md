@@ -31,8 +31,10 @@ dotnet publish TaskMgr.csproj -c Release -r win-x64 --self-contained true `
 - `Resources/`：内嵌图片资源
 - 生成物 `bin/`、`obj/`、`dist/` 不入库
 
-## 版权
+## 版权与许可
 
-Copyright © 2026 yumiqiye. All rights reserved.
+本项目基于 [MIT License](LICENSE) 开源。
+
+Copyright (c) 2026 yumiqiye
 
 本项目仅用于学习、整活与界面演示，与 Microsoft 无关；Windows、Windows 11、任务管理器等名称/图标为 Microsoft 的商标或作品，相关权利归其所有。

@@ -1,5 +1,6 @@
 // TaskMgr — 仿 Windows 11 任务管理器（性能页）
-// Copyright © 2026 yumiqiye. All rights reserved.
+// Copyright (c) 2026 yumiqiye
+// SPDX-License-Identifier: MIT
 
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -103,7 +104,7 @@ public class EditDialog : Form
         // 版权信息（程序内可见；同时写入 exe 文件属性与关于/源码许可证）
         var copyright = new Label
         {
-            Text = "© 2026 yumiqiye · 保留所有权利",
+            Text = "© 2026 yumiqiye · MIT License",
             ForeColor = T.Sub,
             BackColor = Color.White,
             Font = T.F(11),
