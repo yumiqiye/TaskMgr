@@ -1,0 +1,31 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AssemblyName>TaskMgr</AssemblyName>
+    <RootNamespace>TaskMgr</RootNamespace>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <Version>1.0.1</Version>
+    <FileVersion>1.0.1.0</FileVersion>
+    <AssemblyVersion>1.0.1.0</AssemblyVersion>
+    <Company>zhaoyuxing</Company>
+    <Authors>yumiqiye</Authors>
+    <Product>任务管理器</Product>
+    <Description>Windows 任务管理器外观的系统信息工具（自定义规格）</Description>
+    <Copyright>Copyright © 2026 yumiqiye. All rights reserved.</Copyright>
+    <DefaultItemExcludes>$(DefaultItemExcludes);reverse\**</DefaultItemExcludes>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Remove="app.ico" />
+    <EmbeddedResource Include="app.ico" />
+    <EmbeddedResource Include="Resources\*.png" />
+  </ItemGroup>
+
+</Project>

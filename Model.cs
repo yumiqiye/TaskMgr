@@ -1,0 +1,392 @@
+// TaskMgr — 仿 Windows 11 任务管理器（性能页）
+// Copyright © 2026 yumiqiye. All rights reserved.
+
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace TaskMgr;
+
+public class CpuSpec
+{
+    public string Name { get; set; } = "Intel(R) Core(TM) i5-14600K";
+    public int Cores { get; set; } = 14;
+    public int Threads { get; set; } = 20;
+    public double BaseGhz { get; set; } = 3.50;
+    public double CurGhz { get; set; } = 4.95;
+    public int Socket { get; set; } = 1;
+    public string Virtualization { get; set; } = "已启用";
+    public string L1 { get; set; } = "1.2 MB";
+    public string L2 { get; set; } = "20.0 MB";
+    public string L3 { get; set; } = "24.0 MB";
+    // 每颗 CPU 自己的波动范围（旧配置为空时由 Profile 旧全局字段迁移）
+    public double? LoadMin { get; set; }
+    public double? LoadMax { get; set; }
+    public double? GhzMin { get; set; }
+    public double? GhzMax { get; set; }
+    [JsonIgnore] public double LoadLo { get => LoadMin ?? 3; set => LoadMin = value; }
+    [JsonIgnore] public double LoadHi { get => LoadMax ?? 9; set => LoadMax = value; }
+    [JsonIgnore] public double GhzLo { get => GhzMin ?? 4.80; set => GhzMin = value; }
+    [JsonIgnore] public double GhzHi { get => GhzMax ?? 5.10; set => GhzMax = value; }
+}
+
+public class MemSpec
+{
+    public double InstalledGb { get; set; } = 32.0;   // 安装总量（标题显示 32.0 GB DDR4）
+    public double TotalGb { get; set; } = 31.8;       // 可用总量（为硬件保留后）
+    public double UsedGb { get; set; } = 16.6;
+    public int SpeedMhz { get; set; } = 3200;
+    public int Slots { get; set; } = 2;
+    public int SlotsUsed { get; set; } = 2;
+    public string Type { get; set; } = "DDR4";
+    public string FormFactor { get; set; } = "DIMM";
+    public string HardwareReserved { get; set; } = "230 MB";
+    public double CompressedGb { get; set; } = 1.5;
+    public double CachedGb { get; set; } = 15.0;
+    public double CommittedGb { get; set; } = 33.1;
+    public double CommitLimitGb { get; set; } = 35.6;
+}
+
+public class DiskSpec
+{
+    public int Index { get; set; } = 0;
+    public string Model { get; set; } = "WDC WD7500BPVT-24HXZT1";
+    public string Letters { get; set; } = "F:";
+    public string Type { get; set; } = "HDD (SATA)";
+    public double CapacityGb { get; set; } = 698.6;     // GiB（1024 进制），界面按真机规则显示 698 GB
+    public double FormattedGb { get; set; } = 698.6;    // 已格式化容量 GiB；<=0 时按 CapacityGb 显示
+    public bool IsSystem { get; set; } = false;         // 系统磁盘
+    public bool HasPageFile { get; set; } = false;      // 页面文件
+    public double Load { get; set; } = 2;
+    public double? LoadMin { get; set; }
+    public double? LoadMax { get; set; }
+    public double? RespMin { get; set; }
+    public double? RespMax { get; set; }
+    public double? ReadMin { get; set; }
+    public double? ReadMax { get; set; }
+    public double? WriteMin { get; set; }
+    public double? WriteMax { get; set; }
+    [JsonIgnore] public double LoadLo { get => LoadMin ?? 0; set => LoadMin = value; }
+    [JsonIgnore] public double LoadHi { get => LoadMax ?? 4; set => LoadMax = value; }
+    [JsonIgnore] public double RespLo { get => RespMin ?? 0; set => RespMin = value; }
+    [JsonIgnore] public double RespHi { get => RespMax ?? 0.6; set => RespMax = value; }
+    [JsonIgnore] public double ReadLo { get => ReadMin ?? 20; set => ReadMin = value; }
+    [JsonIgnore] public double ReadHi { get => ReadMax ?? 420; set => ReadMax = value; }
+    [JsonIgnore] public double WriteLo { get => WriteMin ?? 4; set => WriteMin = value; }
+    [JsonIgnore] public double WriteHi { get => WriteMax ?? 160; set => WriteMax = value; }
+
+    public double FormattedEffective => FormattedGb > 0 ? FormattedGb : CapacityGb;
+}
+
+public class GpuSpec
+{
+    public int Index { get; set; } = 0;
+    public string Name { get; set; } = "NVIDIA GeForce RTX 5060 Ti";
+    public double MemGb { get; set; } = 16.0;
+    public double SharedGb { get; set; } = 15.9;
+    public string Driver { get; set; } = "32.0.16.2101";
+    public string DriverDate { get; set; } = "2026/10/19";
+    public string DxVersion { get; set; } = "12 (FL 12.2)";
+    public string Location { get; set; } = "PCI 总线 1、设备 0、功能 0";
+    public string HardwareReserved { get; set; } = "332 MB";
+    public double Load { get; set; } = 3;
+    public int TempC { get; set; } = 44;
+    public double? LoadMin { get; set; }
+    public double? LoadMax { get; set; }
+    public double? TempMin { get; set; }
+    public double? TempMax { get; set; }
+    public double? DedMin { get; set; }
+    public double? DedMax { get; set; }
+    public double? SharedMin { get; set; }
+    public double? SharedMax { get; set; }
+    [JsonIgnore] public double LoadLo { get => LoadMin ?? 1; set => LoadMin = value; }
+    [JsonIgnore] public double LoadHi { get => LoadMax ?? 5; set => LoadMax = value; }
+    [JsonIgnore] public double TempLo { get => TempMin ?? 40; set => TempMin = value; }
+    [JsonIgnore] public double TempHi { get => TempMax ?? 48; set => TempMax = value; }
+    [JsonIgnore] public double DedLo { get => DedMin ?? 4.6; set => DedMin = value; }
+    [JsonIgnore] public double DedHi { get => DedMax ?? 5.4; set => DedMax = value; }
+    [JsonIgnore] public double SharedLo { get => SharedMin ?? 0.08; set => SharedMin = value; }
+    [JsonIgnore] public double SharedHi { get => SharedMax ?? 0.32; set => SharedMax = value; }
+}
+
+public class NetSpec
+{
+    public string Title { get; set; } = "以太网";
+    public string AdapterName { get; set; } = "以太网";
+    public string Desc { get; set; } = "Realtek Gaming 2.5GbE Family Controller";
+    public string ShortName { get; set; } = "以太网";
+    public string ConnType { get; set; } = "以太网";
+    public string IPv4 { get; set; } = "192.168.3.2";
+    public string IPv6 { get; set; } = "2409:8a20:a13:4734:912b:aa50:d110:6bd4";
+    public string LinkSpeed { get; set; } = "1 Gbps";
+    public bool Active { get; set; } = true;
+    public double MaxMbps { get; set; } = 5.0;
+    public double PeakMbps { get; set; } = 3.6;
+    public double? SendMin { get; set; }
+    public double? SendMax { get; set; }
+    public double? RecvMin { get; set; }
+    public double? RecvMax { get; set; }
+    [JsonIgnore] public double SendLo { get => SendMin ?? 42; set => SendMin = value; }
+    [JsonIgnore] public double SendHi { get => SendMax ?? 70; set => SendMax = value; }
+    [JsonIgnore] public double RecvLo { get => RecvMin ?? 66; set => RecvMin = value; }
+    [JsonIgnore] public double RecvHi { get => RecvMax ?? 110; set => RecvMax = value; }
+}
+
+public class ExtraSpec
+{
+    public string Kind { get; set; } = "NPU";
+    public int Index { get; set; } = 0;
+    public string Name { get; set; } = "Intel(R) AI Boost";
+    public string Model { get; set; } = "Intel(R) AI Boost";
+    public string Tops { get; set; } = "45 TOPS";
+    public string Driver { get; set; } = "32.0.101.6078";
+    public string Memory { get; set; } = "共享";
+    public double? LoadMin { get; set; }
+    public double? LoadMax { get; set; }
+    [JsonIgnore] public double LoadLo { get => LoadMin ?? 0; set => LoadMin = value; }
+    [JsonIgnore] public double LoadHi { get => LoadMax ?? 6; set => LoadMax = value; }
+}
+
+public class Profile
+{
+    public int SchemaVersion { get; set; } = 0;   // 旧版 profile.json 缺失该字段 → 0 → 迁移时重新读取本机硬件
+    public string DeviceName { get; set; } = "ZHAOYUXING_PC";
+    public string Manufacturer { get; set; } = "Gigabyte Technology Co., Ltd.";
+    public string Model { get; set; } = "B760M GAMING AC DDR4";
+    public string SystemType { get; set; } = "64 位操作系统, 基于 x64 的处理器";
+    public string OsName { get; set; } = "Microsoft Windows 11 专业工作站版 Insider Preview";
+    public string OsVersion { get; set; } = "Dev";
+    public string OsBuild { get; set; } = "29698.1000";
+    public string Processor { get; set; } = "Intel(R) Core(TM) i5-14600K";
+
+    public CpuSpec Cpu { get; set; } = new();
+    public List<CpuSpec> Cpus { get; set; } = new();
+    public MemSpec Mem { get; set; } = new();
+    public List<DiskSpec> Disks { get; set; } = new()
+    {
+        new DiskSpec { Index = 0, Model = "WDC WD7500BPVT-24HXZT1", Letters = "F:", Type = "HDD (SATA)", CapacityGb = 698.6, FormattedGb = 698.6, IsSystem = false, HasPageFile = false },
+        new DiskSpec { Index = 1, Model = "ZHITAI Ti600 500GB", Letters = "D: E: C:", Type = "SSD (NVMe)", CapacityGb = 465.8, FormattedGb = 465.2, IsSystem = true, HasPageFile = true },
+    };
+    public List<NetSpec> Nets { get; set; } = new()
+    {
+        new NetSpec(),
+        new NetSpec { AdapterName = "VMware Network Adapter VMnet8", Desc = "VMware Virtual Ethernet Adapter for VMnet8", ShortName = "VMware Network ...", IPv4 = "", IPv6 = "", Active = false, LinkSpeed = "100 Mbps" },
+        new NetSpec { AdapterName = "VMware Network Adapter VMnet1", Desc = "VMware Virtual Ethernet Adapter for VMnet1", ShortName = "VMware Network ...", IPv4 = "", IPv6 = "", Active = false, LinkSpeed = "100 Mbps" },
+    };
+    public List<GpuSpec> Gpus { get; set; } = new() { new GpuSpec() };
+    public List<ExtraSpec> Extras { get; set; } = new();
+
+    public double Processes { get; set; } = 395;
+    public double Threads { get; set; } = 8272;
+    public double Handles { get; set; } = 223184;
+    public long UptimeSeconds { get; set; } = 11507;
+
+    // 波动范围（动态数值在 [Min, Max] 之间随机游走，触边反弹）
+    public double CpuLoadMin { get; set; } = 3;
+    public double CpuLoadMax { get; set; } = 9;
+    public double CpuGhzMin { get; set; } = 4.80;
+    public double CpuGhzMax { get; set; } = 5.10;
+    public double MemUsedMin { get; set; } = 15.8;
+    public double MemUsedMax { get; set; } = 17.4;
+    public double DiskLoadMin { get; set; } = 0;
+    public double DiskLoadMax { get; set; } = 4;
+    public double GpuLoadMin { get; set; } = 1;
+    public double GpuLoadMax { get; set; } = 5;
+    public int GpuTempMin { get; set; } = 40;
+    public int GpuTempMax { get; set; } = 48;
+    public double ExtraLoadMin { get; set; } = 0;
+    public double ExtraLoadMax { get; set; } = 6;
+    public double NetSendMin { get; set; } = 42;
+    public double NetSendMax { get; set; } = 70;
+    public double NetRecvMin { get; set; } = 66;
+    public double NetRecvMax { get; set; } = 110;
+
+    // 计数类（旧配置缺省时按基准值自动推导，见 NormalizeRanges）
+    public double? ProcMin { get; set; }
+    public double? ProcMax { get; set; }
+    public double? ThreadsMin { get; set; }
+    public double? ThreadsMax { get; set; }
+    public double? HandlesMin { get; set; }
+    public double? HandlesMax { get; set; }
+    // 内存缓冲池 (GB)
+    public double PagedPoolMin { get; set; } = 0.93;
+    public double PagedPoolMax { get; set; } = 0.975;
+    public double NonPagedPoolMin { get; set; } = 0.95;
+    public double NonPagedPoolMax { get; set; } = 0.974;
+    // 磁盘平均响应时间 (毫秒)
+    public double DiskRespMin { get; set; } = 0.0;
+    public double DiskRespMax { get; set; } = 0.6;
+    // 磁盘读取 / 写入速度 (KB/秒)
+    public double DiskReadMin { get; set; } = 20;
+    public double DiskReadMax { get; set; } = 420;
+    public double DiskWriteMin { get; set; } = 4;
+    public double DiskWriteMax { get; set; } = 160;
+    // GPU 专用 / 共享内存已用 (GB)
+    public double GpuDedMin { get; set; } = 4.6;
+    public double GpuDedMax { get; set; } = 5.4;
+    public double GpuSharedMin { get; set; } = 0.08;
+    public double GpuSharedMax { get; set; } = 0.32;
+
+    public void NormalizeRanges()
+    {
+        // ---- CPU：支持多颗，旧配置的全局 CPU 范围迁移进第一颗 ----
+        if (Cpus == null) Cpus = new();
+        if (Cpus.Count == 0) Cpus.Add(Cpu ?? new CpuSpec());
+        if (Cpu == null) Cpu = Cpus[0];
+        Cpus = Cpus.Where(c => c != null).ToList();
+        if (Cpus.Count == 0) Cpus.Add(Cpu);
+        Cpu = Cpus[0];
+        if (CpuLoadMax < CpuLoadMin) (CpuLoadMin, CpuLoadMax) = (CpuLoadMax, CpuLoadMin);
+        if (CpuGhzMax < CpuGhzMin) (CpuGhzMin, CpuGhzMax) = (CpuGhzMax, CpuGhzMin);
+        foreach (var c in Cpus)
+        {
+            c.Cores = Math.Max(1, c.Cores);
+            c.Threads = Math.Clamp(c.Threads, 1, 256);
+            c.LoadMin ??= CpuLoadMin; c.LoadMax ??= CpuLoadMax;
+            c.GhzMin ??= CpuGhzMin; c.GhzMax ??= CpuGhzMax;
+            if (c.LoadMax < c.LoadMin) (c.LoadMin, c.LoadMax) = (c.LoadMax, c.LoadMin);
+            if (c.GhzMax < c.GhzMin) (c.GhzMin, c.GhzMax) = (c.GhzMax, c.GhzMin);
+            c.LoadMin = Math.Clamp(c.LoadMin!.Value, 0, 100); c.LoadMax = Math.Clamp(c.LoadMax!.Value, 0, 100);
+            c.GhzMin = Math.Max(0, c.GhzMin!.Value); c.GhzMax = Math.Max(0, c.GhzMax!.Value);
+        }
+
+        // ---- 磁盘：每块磁盘独立范围 ----
+        if (Disks == null) Disks = new();
+        if (DiskReadMax < DiskReadMin) (DiskReadMin, DiskReadMax) = (DiskReadMax, DiskReadMin);
+        if (DiskWriteMax < DiskWriteMin) (DiskWriteMin, DiskWriteMax) = (DiskWriteMax, DiskWriteMin);
+        DiskReadMin = Math.Max(0, DiskReadMin); DiskReadMax = Math.Max(0, DiskReadMax);
+        DiskWriteMin = Math.Max(0, DiskWriteMin); DiskWriteMax = Math.Max(0, DiskWriteMax);
+        for (int i = 0; i < Disks.Count; i++)
+        {
+            var d = Disks[i];
+            d.Index = i;
+            if (string.IsNullOrWhiteSpace(d.Type)) d.Type = "HDD";
+            d.LoadMin ??= DiskLoadMin; d.LoadMax ??= DiskLoadMax;
+            d.RespMin ??= DiskRespMin; d.RespMax ??= DiskRespMax;
+            d.ReadMin ??= DiskReadMin; d.ReadMax ??= DiskReadMax;
+            d.WriteMin ??= DiskWriteMin; d.WriteMax ??= DiskWriteMax;
+            if (d.LoadMax < d.LoadMin) (d.LoadMin, d.LoadMax) = (d.LoadMax, d.LoadMin);
+            if (d.RespMax < d.RespMin) (d.RespMin, d.RespMax) = (d.RespMax, d.RespMin);
+            if (d.ReadMax < d.ReadMin) (d.ReadMin, d.ReadMax) = (d.ReadMax, d.ReadMin);
+            if (d.WriteMax < d.WriteMin) (d.WriteMin, d.WriteMax) = (d.WriteMax, d.WriteMin);
+            d.LoadMin = Math.Clamp(d.LoadMin!.Value, 0, 100); d.LoadMax = Math.Clamp(d.LoadMax!.Value, 0, 100);
+            d.RespMin = Math.Max(0, d.RespMin!.Value); d.RespMax = Math.Max(0, d.RespMax!.Value);
+            d.ReadMin = Math.Max(0, d.ReadMin!.Value); d.ReadMax = Math.Max(0, d.ReadMax!.Value);
+            d.WriteMin = Math.Max(0, d.WriteMin!.Value); d.WriteMax = Math.Max(0, d.WriteMax!.Value);
+        }
+
+        if (ProcMin == null || ProcMax == null)
+        {
+            double d1 = Math.Max(3, Math.Round(Processes * 0.02)), d2 = Math.Max(4, Math.Round(Processes * 0.025));
+            ProcMin = Math.Max(0, Processes - d1); ProcMax = Processes + d2;
+        }
+        if (ThreadsMin == null || ThreadsMax == null)
+        {
+            double d1 = Math.Max(30, Math.Round(Threads * 0.006)), d2 = Math.Round(d1 * 1.25);
+            ThreadsMin = Math.Max(0, Threads - d1); ThreadsMax = Threads + d2;
+        }
+        if (HandlesMin == null || HandlesMax == null)
+        {
+            double d1 = Math.Max(400, Math.Round(Handles * 0.004)), d2 = Math.Round(d1 * 1.3);
+            HandlesMin = Math.Max(0, Handles - d1); HandlesMax = Handles + d2;
+        }
+        if (string.IsNullOrEmpty(Mem.Type)) Mem.Type = "DDR4";
+        if (Mem.InstalledGb <= 0) Mem.InstalledGb = Mem.TotalGb;
+        // 波动范围按中点对齐显示基准，保证界面上的“已压缩/已提交/已缓存”与手填数值一致
+        if (MemUsedMax < MemUsedMin) (MemUsedMin, MemUsedMax) = (MemUsedMax, MemUsedMin);
+        MemUsedMin = Math.Max(0, MemUsedMin); MemUsedMax = Math.Max(MemUsedMin, MemUsedMax);
+        double memMid = (MemUsedMin + MemUsedMax) / 2;
+        if (memMid > 0) Mem.UsedGb = Math.Round(memMid, 1);
+        if (PagedPoolMax < PagedPoolMin) (PagedPoolMin, PagedPoolMax) = (PagedPoolMax, PagedPoolMin);
+        if (NonPagedPoolMax < NonPagedPoolMin) (NonPagedPoolMin, NonPagedPoolMax) = (NonPagedPoolMax, NonPagedPoolMin);
+        PagedPoolMin = Math.Max(0, PagedPoolMin); PagedPoolMax = Math.Max(0, PagedPoolMax);
+        NonPagedPoolMin = Math.Max(0, NonPagedPoolMin); NonPagedPoolMax = Math.Max(0, NonPagedPoolMax);
+        if (Nets == null) Nets = new();
+        if (Gpus == null) Gpus = new();
+        if (Gpus.Count == 0) Gpus.Add(new GpuSpec());
+        if (Extras == null) Extras = new();
+        for (int i = 0; i < Gpus.Count; i++)
+        {
+            var g = Gpus[i];
+            g.Index = i;
+            if (g.SharedGb <= 0) g.SharedGb = Math.Round(Mem.TotalGb / 2, 1);
+            g.LoadMin ??= GpuLoadMin; g.LoadMax ??= GpuLoadMax;
+            g.TempMin ??= GpuTempMin; g.TempMax ??= GpuTempMax;
+            g.DedMin ??= GpuDedMin; g.DedMax ??= GpuDedMax;
+            g.SharedMin ??= GpuSharedMin; g.SharedMax ??= GpuSharedMax;
+            if (g.LoadMax < g.LoadMin) (g.LoadMin, g.LoadMax) = (g.LoadMax, g.LoadMin);
+            if (g.TempMax < g.TempMin) (g.TempMin, g.TempMax) = (g.TempMax, g.TempMin);
+            if (g.DedMax < g.DedMin) (g.DedMin, g.DedMax) = (g.DedMax, g.DedMin);
+            if (g.SharedMax < g.SharedMin) (g.SharedMin, g.SharedMax) = (g.SharedMax, g.SharedMin);
+            g.LoadMin = Math.Clamp(g.LoadMin!.Value, 0, 100); g.LoadMax = Math.Clamp(g.LoadMax!.Value, 0, 100);
+            g.TempMin = Math.Clamp(g.TempMin!.Value, 0, 120); g.TempMax = Math.Clamp(g.TempMax!.Value, 0, 120);
+            g.DedMin = Math.Max(0, g.DedMin!.Value); g.DedMax = Math.Max(0, g.DedMax!.Value);
+            g.SharedMin = Math.Max(0, g.SharedMin!.Value); g.SharedMax = Math.Max(0, g.SharedMax!.Value);
+        }
+        for (int i = 0; i < Nets.Count; i++)
+        {
+            var n = Nets[i];
+            n.SendMin ??= NetSendMin; n.SendMax ??= NetSendMax;
+            n.RecvMin ??= NetRecvMin; n.RecvMax ??= NetRecvMax;
+            if (n.SendMax < n.SendMin) (n.SendMin, n.SendMax) = (n.SendMax, n.SendMin);
+            if (n.RecvMax < n.RecvMin) (n.RecvMin, n.RecvMax) = (n.RecvMax, n.RecvMin);
+            n.SendMin = Math.Max(0, n.SendMin!.Value); n.SendMax = Math.Max(0, n.SendMax!.Value);
+            n.RecvMin = Math.Max(0, n.RecvMin!.Value); n.RecvMax = Math.Max(0, n.RecvMax!.Value);
+        }
+        for (int i = 0; i < Extras.Count; i++)
+        {
+            var e = Extras[i];
+            e.Index = i;
+            e.LoadMin ??= ExtraLoadMin; e.LoadMax ??= ExtraLoadMax;
+            if (e.LoadMax < e.LoadMin) (e.LoadMin, e.LoadMax) = (e.LoadMax, e.LoadMin);
+            e.LoadMin = Math.Clamp(e.LoadMin!.Value, 0, 100); e.LoadMax = Math.Clamp(e.LoadMax!.Value, 0, 100);
+        }
+    }
+
+    public string UptimeText()
+    {
+        long s = Math.Max(0, UptimeSeconds);
+        return $"{s / 86400}:{s % 86400 / 3600:00}:{s % 3600 / 60:00}:{s % 60:00}";
+    }
+}
+
+public static class ProfileStore
+{
+    public static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TaskMgrProfile");
+    public static string FilePath => Path.Combine(Dir, "profile.json");
+
+    private static readonly JsonSerializerOptions Opt = new()
+    {
+        WriteIndented = true,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
+    public static Profile Load()
+    {
+        try
+        {
+            if (File.Exists(FilePath))
+            {
+                var p = JsonSerializer.Deserialize<Profile>(File.ReadAllText(FilePath), Opt);
+                if (p != null && p.SchemaVersion >= 3) { p.NormalizeRanges(); return p; }
+                // 旧版配置（缺少磁盘型号/已格式化/系统磁盘/页面文件/读写速度等字段）→ 备份后按本机真实硬件重新生成
+                try { File.Copy(FilePath, Path.Combine(Dir, (p?.SchemaVersion ?? 0) >= 2 ? "profile.v2.bak" : "profile.v1.bak"), true); } catch { }
+            }
+        }
+        catch { }
+        var def = HardwareDetect.Detect();
+        def.NormalizeRanges();
+        Save(def);
+        return def;
+    }
+
+    public static void Save(Profile p)
+    {
+        try
+        {
+            Directory.CreateDirectory(Dir);
+            File.WriteAllText(FilePath, JsonSerializer.Serialize(p, Opt));
+        }
+        catch { }
+    }
+}
