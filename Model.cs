@@ -242,7 +242,7 @@ public class Profile
         foreach (var c in Cpus)
         {
             c.Cores = Math.Max(1, c.Cores);
-            c.Threads = Math.Clamp(c.Threads, 1, 256);
+            c.Threads = Math.Clamp(c.Threads, 1, 1024);
             c.LoadMin ??= CpuLoadMin; c.LoadMax ??= CpuLoadMax;
             c.GhzMin ??= CpuGhzMin; c.GhzMax ??= CpuGhzMax;
             if (c.LoadMax < c.LoadMin) (c.LoadMin, c.LoadMax) = (c.LoadMax, c.LoadMin);
@@ -389,5 +389,109 @@ public static class ProfileStore
             File.WriteAllText(FilePath, JsonSerializer.Serialize(p, Opt));
         }
         catch { }
+    }
+}
+
+// 多套配置方案：独立保存在配置目录 schemes.json，不影响当前 profile.json
+internal sealed class ConfigScheme
+{
+    public string Name { get; set; } = "";
+    public string SavedAt { get; set; } = "";
+    public Profile Profile { get; set; } = new();
+}
+
+internal static class SchemeStore
+{
+    private static readonly JsonSerializerOptions Opt = new()
+    {
+        WriteIndented = true,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
+    public static string? TestFilePath { get; set; }
+    public static string FilePath => TestFilePath ?? Path.Combine(ProfileStore.Dir, "schemes.json");
+
+    public static List<ConfigScheme> Load()
+    {
+        try
+        {
+            if (File.Exists(FilePath))
+            {
+                var list = JsonSerializer.Deserialize<List<ConfigScheme>>(File.ReadAllText(FilePath), Opt);
+                if (list != null)
+                {
+                    list = list.Where(s => s != null && !string.IsNullOrWhiteSpace(s.Name)).ToList();
+                    foreach (var s in list)
+                    {
+                        if (s.Profile == null) s.Profile = new Profile();
+                        s.Profile.NormalizeRanges();
+                    }
+                    return list;
+                }
+            }
+        }
+        catch { }
+        return new List<ConfigScheme>();
+    }
+
+    public static void SaveAll(List<ConfigScheme> list)
+    {
+        try
+        {
+            Directory.CreateDirectory(ProfileStore.Dir);
+            File.WriteAllText(FilePath, JsonSerializer.Serialize(list, Opt));
+        }
+        catch { }
+    }
+
+    public static bool Save(string name, Profile profile)
+    {
+        name = (name ?? "").Trim();
+        if (name.Length == 0) return false;
+        var list = Load();
+        var snap = Clone(profile);
+        string now = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
+        var existing = list.FirstOrDefault(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase));
+        bool replaced = existing != null;
+        if (existing != null)
+        {
+            existing.Name = name;
+            existing.SavedAt = now;
+            existing.Profile = snap;
+        }
+        else
+        {
+            list.Insert(0, new ConfigScheme { Name = name, SavedAt = now, Profile = snap });
+        }
+        SaveAll(list);
+        return replaced;
+    }
+
+    public static void Delete(string name)
+    {
+        var list = Load();
+        int removed = list.RemoveAll(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase));
+        if (removed > 0) SaveAll(list);
+    }
+
+    public static Profile Clone(Profile p)
+    {
+        var json = JsonSerializer.Serialize(p, Opt);
+        var c = JsonSerializer.Deserialize<Profile>(json, Opt) ?? new Profile();
+        c.SchemaVersion = Math.Max(3, c.SchemaVersion);
+        c.NormalizeRanges();
+        return c;
+    }
+
+    // 把方案内容原地写入当前 Profile，保持调用方持有的 Profile 引用不变
+    public static void CopyInto(Profile dst, Profile src)
+    {
+        foreach (var prop in typeof(Profile).GetProperties())
+        {
+            if (!prop.CanRead || !prop.CanWrite) continue;
+            try { prop.SetValue(dst, prop.GetValue(src)); } catch { }
+        }
+        dst.SchemaVersion = Math.Max(3, dst.SchemaVersion);
+        dst.NormalizeRanges();
     }
 }

@@ -194,7 +194,7 @@ public class PerfPage : Control
     {
         if (cpuIdx < 0 || cpuIdx >= _cpuStates.Length) return;
         var st = _cpuStates[cpuIdx];
-        int threads = Math.Clamp(CpuAt(cpuIdx).Threads, 1, 256);
+        int threads = Math.Clamp(CpuAt(cpuIdx).Threads, 1, 1024);
         if (st.ThreadsSeen == threads && st.CoreSeries.Length == threads) return;
         st.ThreadsSeen = threads;
         st.CoreCount = threads;
@@ -806,7 +806,7 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
         switch (d.Kind)
         {
             case "cpu": DrawCpuInfo(g, d); break;
-            case "mem": DrawMemComposition(g, dx, right); DrawMemInfo(g, d); break;
+            case "mem": DrawMemComposition(g, dx, right); DrawMemInfo(g, d, right); break;
             case "net": DrawNetInfo(g, d); break;
             case "gpu": break;
             case "extra": DrawExtraInfo(g, d); break;
@@ -1068,9 +1068,10 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
         g.DrawLine(pen, innerR + 1, y + 1, innerR + 1, y + h - 2);
     }
 
-    private void DrawMemInfo(Graphics g, Device d)
+    private void DrawMemInfo(Graphics g, Device d, int rightLimit)
     {
-        int c1 = T.P(235), c2 = T.P(414), c2b = T.P(382), c2c = T.P(332);
+        int c1 = T.P(235);
+        int gap = T.P(18), pad = T.P(4);
         int l1 = 534, v1 = 552, l2 = 583, v2 = 601, l3 = 632, v3 = 650;
         double baseUsed = Math.Max(0.1, P.Mem.UsedGb);
         double factor = MemUsed / baseUsed;
@@ -1079,25 +1080,104 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
         double cached = Math.Max(0, P.Mem.CachedGb * factor);
         double commit = P.Mem.CommittedGb * factor;
 
-        DrawText(g, "使用中(已压缩)", _fLabelL, _fLabelC, T.Sub, c1, T.P(l1));
-        DrawText(g, "可用", _fLabelL, _fLabelC, T.Sub, c2, T.P(l1));
-        DrawText(g, $"{MemUsed:0.0} GB ({compressed:0.0} GB)", _fBigL, _fBigC, T.Text, c1, T.P(v1));
-        DrawText(g, $"{avail:0.0} GB", _fBigL, _fBigC, T.Text, c2, T.P(v1));
+        string usedText = $"{MemUsed:0.0} GB ({compressed:0.0} GB)";
+        string availText = $"{avail:0.0} GB";
+        string commitText = $"{commit:0.0}/{P.Mem.CommitLimitGb:0.0} GB";
+        string cachedText = $"{cached:0.0} GB";
+        string pagedText = PoolText(PagedPool);
+        string nonPagedText = PoolText(NonPagedPool);
 
-        DrawText(g, "已提交", _fLabelL, _fLabelC, T.Sub, c1, T.P(l2));
-        DrawText(g, "已缓存", _fLabelL, _fLabelC, T.Sub, c2b, T.P(l2));
-        DrawText(g, $"{commit:0.0}/{P.Mem.CommitLimitGb:0.0} GB", _fBigL, _fBigC, T.Text, c1, T.P(v2));
-        DrawText(g, $"{cached:0.0} GB", _fBigL, _fBigC, T.Text, c2b, T.P(v2));
+        const string usedLabel = "使用中(已压缩)", availLabel = "可用";
+        const string commitLabel = "已提交", cachedLabel = "已缓存";
+        const string pagedLabel = "分页缓冲池", nonPagedLabel = "非分页缓冲池";
+        var rightRows = new[]
+        {
+            ("速度:", $"{P.Mem.SpeedMhz} MT/秒"),
+            ("已使用的插槽:", $"{P.Mem.SlotsUsed}/{P.Mem.Slots}"),
+            ("外形规格:", P.Mem.FormFactor),
+            ("为硬件保留的内存:", P.Mem.HardwareReserved)
+        };
 
-        DrawText(g, "分页缓冲池", _fLabelL, _fLabelC, T.Sub, c1, T.P(l3));
-        DrawText(g, "非分页缓冲池", _fLabelL, _fLabelC, T.Sub, c2c, T.P(l3));
-        DrawText(g, PoolText(PagedPool), _fBigL, _fBigC, T.Text, c1, T.P(v3));
-        DrawText(g, PoolText(NonPagedPool), _fBigL, _fBigC, T.Text, c2c, T.P(v3));
+        Font bigL = _fBigL, bigC = _fBigC;
+        Font? tmpL = null, tmpC = null;
+        int c2 = 0, c2b = 0, c2c = 0, xRight = 0;
+        float maxRightLabel = 0, rightBlockW = 0;
 
-        RightRow(g, 534, "速度:", $"{P.Mem.SpeedMhz} MT/秒", 501, 613);
-        RightRow(g, 553, "已使用的插槽:", $"{P.Mem.SlotsUsed}/{P.Mem.Slots}", 501, 613);
-        RightRow(g, 572, "外形规格:", P.Mem.FormFactor, 501, 613);
-        RightRow(g, 591, "为硬件保留的内存:", P.Mem.HardwareReserved, 501, 613);
+        void MeasureLayout()
+        {
+            float W(string s, Font l, Font c) => MeasureRuns(g, s, l, c);
+            float row1Left = Math.Max(W(usedLabel, _fLabelL, _fLabelC), W(usedText, bigL, bigC)) + pad;
+            float row2Left = Math.Max(W(commitLabel, _fLabelL, _fLabelC), W(commitText, bigL, bigC)) + pad;
+            float row3Left = Math.Max(W(pagedLabel, _fLabelL, _fLabelC), W(pagedText, bigL, bigC)) + pad;
+            float row1Right = Math.Max(W(availLabel, _fLabelL, _fLabelC), W(availText, bigL, bigC)) + pad;
+            float row2Right = Math.Max(W(cachedLabel, _fLabelL, _fLabelC), W(cachedText, bigL, bigC)) + pad;
+            float row3Right = Math.Max(W(nonPagedLabel, _fLabelL, _fLabelC), W(nonPagedText, bigL, bigC)) + pad;
+
+            c2 = Math.Max(T.P(414f), c1 + (int)Math.Ceiling(row1Left) + gap);
+            c2b = Math.Max(T.P(382f), c1 + (int)Math.Ceiling(row2Left) + gap);
+            c2c = Math.Max(T.P(332f), c1 + (int)Math.Ceiling(row3Left) + gap);
+            xRight = Math.Max(T.P(501f), Math.Max(
+                c2 + (int)Math.Ceiling(row1Right) + gap,
+                Math.Max(c2b + (int)Math.Ceiling(row2Right) + gap,
+                         c2c + (int)Math.Ceiling(row3Right) + gap)));
+
+            maxRightLabel = 0; rightBlockW = 0;
+            foreach (var (label, value) in rightRows)
+            {
+                float lw = W(label, _fLabelL, _fLabelC);
+                float vw = W(value, _fValueL, _fValueC);
+                if (lw > maxRightLabel) maxRightLabel = lw;
+                float rowW = lw + T.P(8) + vw;
+                if (rowW > rightBlockW) rightBlockW = rowW;
+            }
+        }
+
+        MeasureLayout();
+        // 极端数值仍超出右边界时，仅缩小大数值字号（标签和右栏保持真机字号）
+        if (xRight + rightBlockW > rightLimit - T.P(4f))
+        {
+            tmpL = T.Make(T.FamLatin, 18f); tmpC = T.Make(T.FamCjk, 18f);
+            bigL = tmpL; bigC = tmpC;
+            MeasureLayout();
+        }
+        if (xRight + rightBlockW > rightLimit - T.P(4f))
+        {
+            tmpL?.Dispose(); tmpC?.Dispose();
+            tmpL = T.Make(T.FamLatin, 15f); tmpC = T.Make(T.FamCjk, 15f);
+            bigL = tmpL; bigC = tmpC;
+            MeasureLayout();
+        }
+
+        try
+        {
+            DrawText(g, usedLabel, _fLabelL, _fLabelC, T.Sub, c1, T.P(l1));
+            DrawText(g, availLabel, _fLabelL, _fLabelC, T.Sub, c2, T.P(l1));
+            DrawText(g, usedText, bigL, bigC, T.Text, c1, T.P(v1));
+            DrawText(g, availText, bigL, bigC, T.Text, c2, T.P(v1));
+
+            DrawText(g, commitLabel, _fLabelL, _fLabelC, T.Sub, c1, T.P(l2));
+            DrawText(g, cachedLabel, _fLabelL, _fLabelC, T.Sub, c2b, T.P(l2));
+            DrawText(g, commitText, bigL, bigC, T.Text, c1, T.P(v2));
+            DrawText(g, cachedText, bigL, bigC, T.Text, c2b, T.P(v2));
+
+            DrawText(g, pagedLabel, _fLabelL, _fLabelC, T.Sub, c1, T.P(l3));
+            DrawText(g, nonPagedLabel, _fLabelL, _fLabelC, T.Sub, c2c, T.P(l3));
+            DrawText(g, pagedText, bigL, bigC, T.Text, c1, T.P(v3));
+            DrawText(g, nonPagedText, bigL, bigC, T.Text, c2c, T.P(v3));
+
+            int vy = 534;
+            int rightValX = xRight + (int)Math.Ceiling(maxRightLabel) + T.P(8);
+            foreach (var (label, value) in rightRows)
+            {
+                DrawText(g, label, _fLabelL, _fLabelC, T.Sub, xRight, T.P(vy) + T.P(1));
+                DrawText(g, value, _fValueL, _fValueC, T.Text, rightValX, T.P(vy) - (T.HasCjk(value) ? 0 : T.P(1)));
+                vy += 19;
+            }
+        }
+        finally
+        {
+            tmpL?.Dispose(); tmpC?.Dispose();
+        }
     }
 
     // ---- 磁盘传输速率量程：与真机一致的阶梯（KB：10…800；MB/GB/TB：1/1.5/2/2.5/3/4/5/6/8） ----
