@@ -25,6 +25,11 @@ static class Program
                 Directory.CreateDirectory(edir);
                 try
                 {
+                    AppSettings.TestFilePath = Path.Combine(edir, "settings_test.json");
+                    try { if (File.Exists(AppSettings.FilePath)) File.Delete(AppSettings.FilePath); } catch { }
+                    AppSettings.ThemeMode = "light";
+                    AppSettings.StartupScheme = "";
+                    AppSettings.WindowBounds = "";
                     SchemeStore.TestFilePath = Path.Combine(edir, "schemes_test.json");
                     try { if (File.Exists(SchemeStore.FilePath)) File.Delete(SchemeStore.FilePath); } catch { }
                     var p = ProfileStore.Load();
@@ -36,6 +41,7 @@ static class Program
                     p.Extras.Add(new ExtraSpec { Kind = "NPU", Index = p.Extras.Count, Name = "AMD Ryzen AI", Model = "AMD Ryzen AI", Tops = "50 TOPS", Driver = "1.0", Memory = "共享", LoadMin = 0, LoadMax = 8 });
                     p.Disks.Add(new DiskSpec { Index = p.Disks.Count, Model = "Samsung SSD 990 PRO 2TB", Letters = "G:", Type = "SSD (NVMe)", CapacityGb = 2048, FormattedGb = 2048, LoadMin = 0, LoadMax = 5, RespMin = 0, RespMax = 0.8, ReadMin = 30, ReadMax = 620, WriteMin = 10, WriteMax = 300 });
                     p.NormalizeRanges();
+                    HardwarePreset? srv = null;
                     using (var dlg = new EditDialog(p))
                     {
                         var secs = new List<string> { "运行计数", "系统", "CPU", "运行内存", "存储", "显卡", "网络", "配置方案", "添加硬件" };
@@ -44,12 +50,22 @@ static class Program
                             dlg.DebugSave(sec, Path.Combine(edir, sec + ".png"));
                         foreach (var cat in HardwarePresets.Categories)
                             dlg.DebugSaveAddCategory(cat, Path.Combine(edir, "添加硬件-" + cat + ".png"));
+                        srv = HardwarePresets.For("服务器").FirstOrDefault(x => x.ApplyServer != null);
+                        if (srv != null)
+                        {
+                            using (var sd1 = new ServerConfigDialog(srv))
+                                sd1.DebugSave(Path.Combine(edir, "服务器-配置窗口-512GB-2卡.png"), 512, 2);
+                            using (var sd2 = new ServerConfigDialog(srv))
+                                sd2.DebugSave(Path.Combine(edir, "服务器-配置窗口-4096GB-8卡.png"), 4096, 8);
+                        }
                         dlg.DebugSaveAddFilter("处理器", "AMD", "Ryzen 9000", Path.Combine(edir, "筛选-处理器-AMD-Ryzen9000.png"));
                         dlg.DebugSaveAddFilter("处理器", "Intel", "Core 14 代", Path.Combine(edir, "筛选-处理器-Intel-Core14.png"));
                         dlg.DebugSaveAddFilter("存储", "三星", "990 PRO", Path.Combine(edir, "筛选-存储-三星-990PRO.png"));
                         dlg.DebugSaveAddFilter("显卡", "NVIDIA", "GeForce RTX 50", Path.Combine(edir, "筛选-显卡-NVIDIA-RTX50.png"));
                         dlg.DebugSaveAddFilter("网络", "Intel", "Wi-Fi 7", Path.Combine(edir, "筛选-网络-Intel-WiFi7.png"));
                         dlg.DebugSaveAddFilter("品牌机", "联想", "拯救者 刃9000K", Path.Combine(edir, "筛选-品牌机-联想-拯救者.png"));
+                        dlg.DebugSaveAddFilter("全家桶", "华硕", "ROG 全家桶", Path.Combine(edir, "筛选-全家桶-华硕-ROG.png"));
+                        dlg.DebugSaveAddSearch("全家桶", "5090", Path.Combine(edir, "搜索-全家桶-5090.png"));
                         dlg.DebugSaveAddSearch("品牌机", "4090", Path.Combine(edir, "搜索-全局-4090.png"));
                         dlg.DebugSaveAddSearch("显卡", "RTX 5090", Path.Combine(edir, "搜索-全局-RTX5090.png"));
                         dlg.DebugSaveAddSearch("处理器", "AMD 9950", Path.Combine(edir, "搜索-全局-AMD9950.png"));
@@ -67,6 +83,34 @@ static class Program
                     f.Select(extra); for (int i = 0; i < 10; i++) f.TickNow();
                     Save(f, Path.Combine(edir, "主窗-扩展设备.png"));
                     f.Dispose();
+
+                    // 深色模式离屏验证（主窗 + 编辑窗）
+                    AppSettings.ThemeMode = "dark";
+                    T.ApplyTheme("dark");
+                    using (var fd = new MainForm(p))
+                    {
+                        var _d = fd.Handle;
+                        fd.FitClient();
+                        for (int i = 0; i < 30; i++) fd.TickNow();
+                        Save(fd, Path.Combine(edir, "深色-主窗-CPU.png"));
+                        fd.Select(1); for (int i = 0; i < 20; i++) fd.TickNow();
+                        Save(fd, Path.Combine(edir, "深色-主窗-内存.png"));
+                        int gd = 2 + p.Disks.Count + p.Nets.Count;
+                        if (p.Gpus.Count > 0) { fd.Select(gd); for (int i = 0; i < 10; i++) fd.TickNow(); Save(fd, Path.Combine(edir, "深色-主窗-显卡.png")); }
+                    }
+                    using (var dd = new EditDialog(p))
+                    {
+                        dd.DebugSave("处理器", Path.Combine(edir, "深色-编辑-处理器.png"));
+                        dd.DebugSave("系统", Path.Combine(edir, "深色-编辑-系统.png"));
+                        dd.DebugSave("配置方案", Path.Combine(edir, "深色-编辑-配置方案.png"));
+                    }
+                    if (srv != null)
+                    {
+                        using var sdd = new ServerConfigDialog(srv);
+                        sdd.DebugSave(Path.Combine(edir, "深色-服务器-配置窗口.png"), 1024, 4);
+                    }
+                    AppSettings.ThemeMode = "light";
+                    T.ApplyTheme("light");
 
                     // 预设验证：EPYC 9996 (256C/512T) + 一整套常见硬件
                     var pp = new Profile();
@@ -133,6 +177,67 @@ static class Program
                         Save(f3, Path.Combine(edir, "预设-品牌机-主窗-显卡.png"));
                     }
 
+                    // 服务器套用验证：9996 + 512 GB + 2 张显卡；9754 + 4096 GB + 8 张显卡
+                    var psrv = new Profile();
+                    psrv.NormalizeRanges();
+                    var prSrv = HardwarePresets.For("服务器").FirstOrDefault(x => x.Title.Contains("9996"));
+                    if (prSrv?.ApplyServer != null)
+                    {
+                        prSrv.ApplyServer(psrv, 512, 2);
+                        psrv.NormalizeRanges();
+                        using (var dlgSrv = new EditDialog(psrv))
+                        {
+                            dlgSrv.DebugSave("系统", Path.Combine(edir, "服务器-9996-512GB-2卡-系统.png"));
+                            dlgSrv.DebugSave("运行内存", Path.Combine(edir, "服务器-9996-512GB-2卡-内存.png"));
+                            dlgSrv.DebugSave("显卡", Path.Combine(edir, "服务器-9996-512GB-2卡-显卡.png"));
+                        }
+                        using (var fSrv = new MainForm(psrv))
+                        {
+                            var _s = fSrv.Handle;
+                            fSrv.FitClient();
+                            for (int i = 0; i < 30; i++) fSrv.TickNow();
+                            Save(fSrv, Path.Combine(edir, "服务器-9996-512GB-2卡-主窗-CPU.png"));
+                            fSrv.Select(1); for (int i = 0; i < 12; i++) fSrv.TickNow();
+                            Save(fSrv, Path.Combine(edir, "服务器-9996-512GB-2卡-主窗-内存.png"));
+                            int gpuSrv1 = psrv.Cpus.Count + 1 + psrv.Disks.Count + psrv.Nets.Count + 1;
+                            if (gpuSrv1 < psrv.Cpus.Count + 1 + psrv.Disks.Count + psrv.Nets.Count + psrv.Gpus.Count)
+                            {
+                                fSrv.Select(gpuSrv1); for (int i = 0; i < 12; i++) fSrv.TickNow();
+                                Save(fSrv, Path.Combine(edir, "服务器-9996-512GB-2卡-主窗-显卡1.png"));
+                            }
+                        }
+                        File.WriteAllText(Path.Combine(edir, "服务器-9996-512GB-2卡-数据.txt"),
+                            $"CPU={psrv.Cpu.Name} {psrv.Cpu.Cores}C/{psrv.Cpu.Threads}T\n" +
+                            $"Mem={psrv.Mem.InstalledGb}GB total={psrv.Mem.TotalGb} used={psrv.Mem.UsedGb} speed={psrv.Mem.SpeedMhz} slots={psrv.Mem.SlotsUsed}/{psrv.Mem.Slots} type={psrv.Mem.Type} {psrv.Mem.FormFactor}\n" +
+                            $"GPU={psrv.Gpus.Count} first={psrv.Gpus[0].Name} {psrv.Gpus[0].MemGb}GB shared={psrv.Gpus[0].SharedGb}\n" +
+                            $"Nets={psrv.Nets.Count} Disks={psrv.Disks.Count} Extras={psrv.Extras.Count} Proc={psrv.Processes} Threads={psrv.Threads} Handles={psrv.Handles}\n");
+
+                        var psrv2 = new Profile();
+                        psrv2.NormalizeRanges();
+                        var pr9754 = HardwarePresets.For("服务器").FirstOrDefault(x => x.Title.Contains("9754"));
+                        if (pr9754?.ApplyServer != null)
+                        {
+                            pr9754.ApplyServer(psrv2, 4096, 8);
+                            psrv2.NormalizeRanges();
+                            File.WriteAllText(Path.Combine(edir, "服务器-9754-4096GB-8卡-数据.txt"),
+                                $"CPU={psrv2.Cpu.Name} {psrv2.Cpu.Cores}C/{psrv2.Cpu.Threads}T\n" +
+                                $"Mem={psrv2.Mem.InstalledGb}GB total={psrv2.Mem.TotalGb} used={psrv2.Mem.UsedGb} speed={psrv2.Mem.SpeedMhz} slots={psrv2.Mem.SlotsUsed}/{psrv2.Mem.Slots}\n" +
+                                $"GPU={psrv2.Gpus.Count} idx={string.Join(",", psrv2.Gpus.Select(g => g.Index))} shared={psrv2.Gpus[0].SharedGb}\n" +
+                                $"Nets={psrv2.Nets.Count} Disks={psrv2.Disks.Count} Extras={psrv2.Extras.Count} Proc={psrv2.Processes} Threads={psrv2.Threads}\n");
+                            using (var fSrv2 = new MainForm(psrv2))
+                            {
+                                var _s2 = fSrv2.Handle;
+                                fSrv2.FitClient();
+                                for (int i = 0; i < 25; i++) fSrv2.TickNow();
+                                int gpu0 = psrv2.Cpus.Count + 1 + psrv2.Disks.Count + psrv2.Nets.Count;
+                                fSrv2.Select(gpu0); for (int i = 0; i < 12; i++) fSrv2.TickNow();
+                                Save(fSrv2, Path.Combine(edir, "服务器-9754-4096GB-8卡-主窗-显卡0.png"));
+                                fSrv2.Select(1); for (int i = 0; i < 12; i++) fSrv2.TickNow();
+                                Save(fSrv2, Path.Combine(edir, "服务器-9754-4096GB-8卡-主窗-内存.png"));
+                            }
+                        }
+                    }
+
                     // 默认添加=覆盖同类已有配件；Shift 添加=追加新设备；
                     var pe = new Profile();
                     pe.NormalizeRanges();
@@ -169,12 +274,47 @@ static class Program
                         dlgS.DebugSave("系统", Path.Combine(edir, "方案-切换后系统.png"));
                         dlgS.DebugDeleteScheme("RTX PRO 工作站");
                         dlgS.DebugSave("配置方案", Path.Combine(edir, "方案-删除后列表.png"));
+                        // 方案增强：重命名 / 排序 / 启动默认 / 导出 / 导入
+                        dlgS.DebugSaveScheme("华硕 ROG 全家桶");
+                        dlgS.DebugMoveScheme("华硕 ROG 全家桶", 1);
+                        dlgS.DebugRenameScheme("联想游戏主机", "联想刃9000K");
+                        dlgS.DebugToggleStartupScheme("联想刃9000K");
+                        string expJson = dlgS.DebugExportJson();
+                        File.WriteAllText(Path.Combine(edir, "方案-导出配置.json"), expJson);
+                        bool impOk = SchemeStore.ImportJson(expJson, "导入的配置", out string? impName);
+                        File.WriteAllText(Path.Combine(edir, "方案-增强状态.txt"),
+                            dlgS.DebugSchemeState() + Environment.NewLine + $"importOk={impOk} imported={impName}");
+                        dlgS.DebugImportJson(expJson);
+                        dlgS.DebugSave("配置方案", Path.Combine(edir, "方案-增强列表.png"));
+
+                        // 留空自动计算验证：清空内存/显存/范围后自动推导
+                        var pa = new Profile();
+                        pa.Mem.InstalledGb = 64;
+                        pa.Mem.TotalGb = double.NaN; pa.Mem.UsedGb = double.NaN; pa.Mem.CachedGb = double.NaN;
+                        pa.Mem.CompressedGb = double.NaN; pa.Mem.CommittedGb = double.NaN; pa.Mem.CommitLimitGb = double.NaN;
+                        pa.MemUsedMin = double.NaN; pa.MemUsedMax = double.NaN;
+                        pa.Cpu.GhzMin = null; pa.Cpu.GhzMax = null;
+                        pa.Gpus[0].MemGb = 24; pa.Gpus[0].SharedGb = double.NaN;
+                        pa.Gpus[0].DedMin = null; pa.Gpus[0].DedMax = null; pa.Gpus[0].SharedMin = null; pa.Gpus[0].SharedMax = null;
+                        pa.NormalizeRanges();
+                        File.WriteAllText(Path.Combine(edir, "自动计算状态.txt"), dlgS.DebugAutoState(pa));
                     }
                 }
                 catch (Exception ex) { File.WriteAllText(Path.Combine(edir, "error.log"), ex.ToString()); }
                 Environment.Exit(0);
             }
-            Application.Run(new MainForm()); return;
+            AppSettings.EnsureLoaded();
+            T.ApplyTheme(AppSettings.ThemeMode);
+            var prof = ProfileStore.Load();
+            prof.NormalizeRanges();
+            string startupScheme = AppSettings.StartupScheme;
+            if (!string.IsNullOrWhiteSpace(startupScheme))
+            {
+                var sc = SchemeStore.Load().FirstOrDefault(x => string.Equals(x.Name, startupScheme, StringComparison.OrdinalIgnoreCase));
+                if (sc != null) SchemeStore.CopyInto(prof, SchemeStore.Clone(sc.Profile));
+            }
+            Application.Run(new MainForm(prof, true));
+            return;
         }
 
         // 离屏自检：不显示窗口、不置顶、不抢焦点，直接渲染客户区到 1700x994 位图
@@ -182,7 +322,11 @@ static class Program
         Directory.CreateDirectory(dir);
         try
         {
-            var f = new MainForm();
+            AppSettings.TestFilePath = Path.Combine(dir, "settings_test.json");
+            try { if (File.Exists(AppSettings.FilePath)) File.Delete(AppSettings.FilePath); } catch { }
+            AppSettings.ThemeMode = "light";
+            SchemeStore.TestFilePath = Path.Combine(dir, "schemes_test.json");
+            var f = new MainForm(ProfileStore.Load());
             var _ = f.Handle;                       // 创建句柄：按当前 DPI 完成布局
             f.FitClient();                          // 句柄就绪后再锁一次客户区（1700×994），防止被非客户边框修正拉高
             for (int i = 0; i < 60; i++) f.TickNow();

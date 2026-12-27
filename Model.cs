@@ -148,6 +148,68 @@ public class ExtraSpec
     [JsonIgnore] public double LoadHi { get => LoadMax ?? 6; set => LoadMax = value; }
 }
 
+public static class AutoCalc
+{
+    public static double R1(double v) => Math.Round(v, 1);
+    public static double R2(double v) => Math.Round(v, 2);
+    public static double MemTotal(MemSpec m)
+    {
+        double inst = m.InstalledGb > 0 ? m.InstalledGb : 32;
+        return Math.Max(0.1, R1(inst - (inst >= 8 ? 0.4 : 0.1)));
+    }
+    public static double MemUsed(Profile p) => Math.Max(0.1, R1(p.Mem.TotalGb * 0.52));
+    public static (double lo, double hi) MemUsedRange(Profile p)
+    {
+        double tot = Math.Max(0.1, p.Mem.TotalGb);
+        return (R1(tot * 0.49), R1(tot * 0.55));
+    }
+    public static double MemCompressed(Profile p) => R1(Math.Max(0.1, p.Mem.TotalGb * 0.05));
+    public static double MemCommitted(Profile p) => R1(Math.Max(0.1, p.Mem.UsedGb > 0 ? p.Mem.UsedGb * 1.8 : p.Mem.TotalGb * 0.85));
+    public static double MemCommitLimit(Profile p) => R1(Math.Max(0.1, p.Mem.TotalGb * 1.12));
+    public static double MemCached(Profile p) => R1(Math.Max(0.1, p.Mem.TotalGb * 0.46));
+    public static (double lo, double hi) PoolRange(Profile p, bool paged)
+    {
+        double tot = Math.Max(0.1, p.Mem.TotalGb);
+        double mid = Math.Max(0.2, R2(tot * 0.03));
+        double half = Math.Max(0.01, R2(mid * 0.025));
+        return (Math.Max(0, R2(mid - half)), R2(mid + half));
+    }
+    public static double GpuDedLo(double memGb) => R1(Math.Max(0.1, (memGb > 0 ? memGb : 8) * 0.28));
+    public static double GpuDedHi(double memGb) => R1(Math.Max(0.2, (memGb > 0 ? memGb : 8) * 0.34));
+    public static double GpuSharedLo(double sharedGb) => R2(Math.Max(0.02, (sharedGb > 0 ? sharedGb : 8) * 0.005));
+    public static double GpuSharedHi(double sharedGb) => R2(Math.Max(0.05, (sharedGb > 0 ? sharedGb : 8) * 0.02));
+    public static double CpuGhzLo(CpuSpec c)
+    {
+        double cur = c.CurGhz > 0 ? c.CurGhz : Math.Max(0.1, c.BaseGhz * 1.35);
+        return R2(Math.Max(0.1, cur * 0.97));
+    }
+    public static double CpuGhzHi(CpuSpec c)
+    {
+        double cur = c.CurGhz > 0 ? c.CurGhz : Math.Max(0.1, c.BaseGhz * 1.35);
+        return R2(Math.Max(0.1, cur * 1.03));
+    }
+    public static (double lo, double hi) DiskRange(DiskSpec d)
+    {
+        bool ssd = (d.Type ?? "").Contains("SSD", StringComparison.OrdinalIgnoreCase) || (d.Type ?? "").Contains("NVMe", StringComparison.OrdinalIgnoreCase);
+        return ssd ? (0, 5) : (0, 3);
+    }
+    public static (double lo, double hi) DiskRespRange(DiskSpec d)
+    {
+        bool ssd = (d.Type ?? "").Contains("SSD", StringComparison.OrdinalIgnoreCase) || (d.Type ?? "").Contains("NVMe", StringComparison.OrdinalIgnoreCase);
+        return ssd ? (0, 0.6) : (0, 2.4);
+    }
+    public static (double lo, double hi) DiskReadRange(DiskSpec d)
+    {
+        bool ssd = (d.Type ?? "").Contains("SSD", StringComparison.OrdinalIgnoreCase) || (d.Type ?? "").Contains("NVMe", StringComparison.OrdinalIgnoreCase);
+        return ssd ? (20, 620) : (0, 180);
+    }
+    public static (double lo, double hi) DiskWriteRange(DiskSpec d)
+    {
+        bool ssd = (d.Type ?? "").Contains("SSD", StringComparison.OrdinalIgnoreCase) || (d.Type ?? "").Contains("NVMe", StringComparison.OrdinalIgnoreCase);
+        return ssd ? (8, 320) : (0, 120);
+    }
+}
+
 public class Profile
 {
     public int SchemaVersion { get; set; } = 0;   // 旧版 profile.json 缺失该字段 → 0 → 迁移时重新读取本机硬件
@@ -159,6 +221,8 @@ public class Profile
     public string OsVersion { get; set; } = "Dev";
     public string OsBuild { get; set; } = "29698.1000";
     public string Processor { get; set; } = "Intel(R) Core(TM) i5-14600K";
+    // 最近一次套用的场景负载（custom / idle / office / gaming / render / full / download）
+    public string Scenario { get; set; } = LoadScenarios.Custom;
 
     public CpuSpec Cpu { get; set; } = new();
     public List<CpuSpec> Cpus { get; set; } = new();
@@ -230,6 +294,9 @@ public class Profile
 
     public void NormalizeRanges()
     {
+        static double Nz(double v, double fallback) => double.IsNaN(v) || double.IsInfinity(v) ? fallback : v;
+        static double R1Half(double v) => Math.Round(v / 2.0, 1);
+        Scenario = LoadScenarios.Normalize(Scenario);
         // ---- CPU：支持多颗，旧配置的全局 CPU 范围迁移进第一颗 ----
         if (Cpus == null) Cpus = new();
         if (Cpus.Count == 0) Cpus.Add(Cpu ?? new CpuSpec());
@@ -243,13 +310,26 @@ public class Profile
         {
             c.Cores = Math.Max(1, c.Cores);
             c.Threads = Math.Clamp(c.Threads, 1, 1024);
+            c.BaseGhz = Nz(c.BaseGhz, 3.5);
+            c.CurGhz = Nz(c.CurGhz, c.BaseGhz * 1.35);
             c.LoadMin ??= CpuLoadMin; c.LoadMax ??= CpuLoadMax;
-            c.GhzMin ??= CpuGhzMin; c.GhzMax ??= CpuGhzMax;
+            c.GhzMin ??= AutoCalc.CpuGhzLo(c); c.GhzMax ??= AutoCalc.CpuGhzHi(c);
             if (c.LoadMax < c.LoadMin) (c.LoadMin, c.LoadMax) = (c.LoadMax, c.LoadMin);
             if (c.GhzMax < c.GhzMin) (c.GhzMin, c.GhzMax) = (c.GhzMax, c.GhzMin);
             c.LoadMin = Math.Clamp(c.LoadMin!.Value, 0, 100); c.LoadMax = Math.Clamp(c.LoadMax!.Value, 0, 100);
             c.GhzMin = Math.Max(0, c.GhzMin!.Value); c.GhzMax = Math.Max(0, c.GhzMax!.Value);
         }
+
+        // ---- 内存：空白 / NaN 自动推导可用量、剩余量相关的默认值 ----
+        if (Mem == null) Mem = new MemSpec();
+        if (double.IsNaN(Mem.InstalledGb) || Mem.InstalledGb <= 0) Mem.InstalledGb = Mem.TotalGb > 0 && !double.IsNaN(Mem.TotalGb) ? Mem.TotalGb : 32;
+        if (double.IsNaN(Mem.TotalGb) || Mem.TotalGb <= 0) Mem.TotalGb = AutoCalc.MemTotal(Mem);
+        Mem.InstalledGb = Math.Max(Mem.InstalledGb, Mem.TotalGb);
+        if (double.IsNaN(Mem.CachedGb)) Mem.CachedGb = AutoCalc.MemCached(this);
+        if (double.IsNaN(Mem.CompressedGb)) Mem.CompressedGb = AutoCalc.MemCompressed(this);
+        if (double.IsNaN(Mem.UsedGb)) Mem.UsedGb = AutoCalc.MemUsed(this);
+        if (double.IsNaN(Mem.CommittedGb)) Mem.CommittedGb = AutoCalc.MemCommitted(this);
+        if (double.IsNaN(Mem.CommitLimitGb)) Mem.CommitLimitGb = AutoCalc.MemCommitLimit(this);
 
         // ---- 磁盘：每块磁盘独立范围 ----
         if (Disks == null) Disks = new();
@@ -262,10 +342,14 @@ public class Profile
             var d = Disks[i];
             d.Index = i;
             if (string.IsNullOrWhiteSpace(d.Type)) d.Type = "HDD";
-            d.LoadMin ??= DiskLoadMin; d.LoadMax ??= DiskLoadMax;
-            d.RespMin ??= DiskRespMin; d.RespMax ??= DiskRespMax;
-            d.ReadMin ??= DiskReadMin; d.ReadMax ??= DiskReadMax;
-            d.WriteMin ??= DiskWriteMin; d.WriteMax ??= DiskWriteMax;
+            d.CapacityGb = Nz(d.CapacityGb, 512); if (d.CapacityGb <= 0) d.CapacityGb = 512;
+            if (double.IsNaN(d.FormattedGb) || d.FormattedGb <= 0) d.FormattedGb = d.CapacityGb;
+            var dl = AutoCalc.DiskRange(d); var dr = AutoCalc.DiskRespRange(d);
+            var dread = AutoCalc.DiskReadRange(d); var dwrite = AutoCalc.DiskWriteRange(d);
+            d.LoadMin ??= dl.lo; d.LoadMax ??= dl.hi;
+            d.RespMin ??= dr.lo; d.RespMax ??= dr.hi;
+            d.ReadMin ??= dread.lo; d.ReadMax ??= dread.hi;
+            d.WriteMin ??= dwrite.lo; d.WriteMax ??= dwrite.hi;
             if (d.LoadMax < d.LoadMin) (d.LoadMin, d.LoadMax) = (d.LoadMax, d.LoadMin);
             if (d.RespMax < d.RespMin) (d.RespMin, d.RespMax) = (d.RespMax, d.RespMin);
             if (d.ReadMax < d.ReadMin) (d.ReadMin, d.ReadMax) = (d.ReadMax, d.ReadMin);
@@ -293,7 +377,17 @@ public class Profile
         }
         if (string.IsNullOrEmpty(Mem.Type)) Mem.Type = "DDR4";
         if (Mem.InstalledGb <= 0) Mem.InstalledGb = Mem.TotalGb;
+        if (double.IsNaN(PagedPoolMin)) PagedPoolMin = 0; if (double.IsNaN(PagedPoolMax)) PagedPoolMax = 0;
+        if (double.IsNaN(NonPagedPoolMin)) NonPagedPoolMin = 0; if (double.IsNaN(NonPagedPoolMax)) NonPagedPoolMax = 0;
+        if (PagedPoolMax <= 0 && PagedPoolMin <= 0) (PagedPoolMin, PagedPoolMax) = AutoCalc.PoolRange(this, true);
+        if (NonPagedPoolMax <= 0 && NonPagedPoolMin <= 0) (NonPagedPoolMin, NonPagedPoolMax) = AutoCalc.PoolRange(this, false);
         // 波动范围按中点对齐显示基准，保证界面上的“已压缩/已提交/已缓存”与手填数值一致
+        if (double.IsNaN(MemUsedMin) || double.IsNaN(MemUsedMax))
+        {
+            var mr = AutoCalc.MemUsedRange(this);
+            if (double.IsNaN(MemUsedMin)) MemUsedMin = mr.lo;
+            if (double.IsNaN(MemUsedMax)) MemUsedMax = mr.hi;
+        }
         if (MemUsedMax < MemUsedMin) (MemUsedMin, MemUsedMax) = (MemUsedMax, MemUsedMin);
         MemUsedMin = Math.Max(0, MemUsedMin); MemUsedMax = Math.Max(MemUsedMin, MemUsedMax);
         double memMid = (MemUsedMin + MemUsedMax) / 2;
@@ -310,19 +404,20 @@ public class Profile
         {
             var g = Gpus[i];
             g.Index = i;
-            if (g.SharedGb <= 0) g.SharedGb = Math.Round(Mem.TotalGb / 2, 1);
+            g.MemGb = Nz(g.MemGb, 8); if (g.MemGb <= 0) g.MemGb = 8;
+            if (double.IsNaN(g.SharedGb) || g.SharedGb <= 0) g.SharedGb = R1Half(Mem.TotalGb);
             g.LoadMin ??= GpuLoadMin; g.LoadMax ??= GpuLoadMax;
             g.TempMin ??= GpuTempMin; g.TempMax ??= GpuTempMax;
-            g.DedMin ??= GpuDedMin; g.DedMax ??= GpuDedMax;
-            g.SharedMin ??= GpuSharedMin; g.SharedMax ??= GpuSharedMax;
+            g.DedMin ??= AutoCalc.GpuDedLo(g.MemGb); g.DedMax ??= AutoCalc.GpuDedHi(g.MemGb);
+            g.SharedMin ??= AutoCalc.GpuSharedLo(g.SharedGb); g.SharedMax ??= AutoCalc.GpuSharedHi(g.SharedGb);
             if (g.LoadMax < g.LoadMin) (g.LoadMin, g.LoadMax) = (g.LoadMax, g.LoadMin);
             if (g.TempMax < g.TempMin) (g.TempMin, g.TempMax) = (g.TempMax, g.TempMin);
             if (g.DedMax < g.DedMin) (g.DedMin, g.DedMax) = (g.DedMax, g.DedMin);
             if (g.SharedMax < g.SharedMin) (g.SharedMin, g.SharedMax) = (g.SharedMax, g.SharedMin);
             g.LoadMin = Math.Clamp(g.LoadMin!.Value, 0, 100); g.LoadMax = Math.Clamp(g.LoadMax!.Value, 0, 100);
             g.TempMin = Math.Clamp(g.TempMin!.Value, 0, 120); g.TempMax = Math.Clamp(g.TempMax!.Value, 0, 120);
-            g.DedMin = Math.Max(0, g.DedMin!.Value); g.DedMax = Math.Max(0, g.DedMax!.Value);
-            g.SharedMin = Math.Max(0, g.SharedMin!.Value); g.SharedMax = Math.Max(0, g.SharedMax!.Value);
+            g.DedMin = Math.Clamp(g.DedMin!.Value, 0, g.MemGb); g.DedMax = Math.Clamp(g.DedMax!.Value, 0, g.MemGb);
+            g.SharedMin = Math.Clamp(g.SharedMin!.Value, 0, g.SharedGb); g.SharedMax = Math.Clamp(g.SharedMax!.Value, 0, g.SharedGb);
         }
         for (int i = 0; i < Nets.Count; i++)
         {
@@ -387,6 +482,140 @@ public static class ProfileStore
         {
             Directory.CreateDirectory(Dir);
             File.WriteAllText(FilePath, JsonSerializer.Serialize(p, Opt));
+        }
+        catch { }
+    }
+
+    public static string ToJson(Profile p)
+    {
+        p.NormalizeRanges();
+        return JsonSerializer.Serialize(p, Opt);
+    }
+
+    public static Profile? FromJson(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try
+        {
+            var p = JsonSerializer.Deserialize<Profile>(json, Opt);
+            if (p == null) return null;
+            p.SchemaVersion = Math.Max(3, p.SchemaVersion);
+            if (p.Cpus == null) p.Cpus = new();
+            if (p.Gpus == null) p.Gpus = new();
+            if (p.Disks == null) p.Disks = new();
+            if (p.Nets == null) p.Nets = new();
+            if (p.Mem == null) p.Mem = new();
+            p.NormalizeRanges();
+            return p;
+        }
+        catch { return null; }
+    }
+
+    public static Profile? LoadFile(string path)
+    {
+        try { return FromJson(File.ReadAllText(path)); }
+        catch { return null; }
+    }
+
+    public static bool SaveFile(string path, Profile p)
+    {
+        try
+        {
+            var dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            File.WriteAllText(path, ToJson(p));
+            return true;
+        }
+        catch { return false; }
+    }
+}
+
+// 应用设置（主题 / 启动默认方案 / 窗口位置）
+public static class AppSettings
+{
+    private sealed class Data
+    {
+        public string ThemeMode { get; set; } = "system";
+        public string StartupScheme { get; set; } = "";
+        public string WindowBounds { get; set; } = "";
+        public string LastDevice { get; set; } = "";
+        public int LastCpuView { get; set; } = 0;
+    }
+
+    private static string? _testFilePath;
+    private static bool _loaded;
+    private static Data _d = new();
+
+    public static string? TestFilePath
+    {
+        get => _testFilePath;
+        set { _testFilePath = value; _loaded = false; _d = new(); }
+    }
+    public static string FilePath => _testFilePath ?? Path.Combine(ProfileStore.Dir, "settings.json");
+
+    private static readonly JsonSerializerOptions Opt = new()
+    {
+        WriteIndented = true,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
+    public static void EnsureLoaded()
+    {
+        if (_loaded) return;
+        _loaded = true;
+        try
+        {
+            if (File.Exists(FilePath))
+            {
+                var d = JsonSerializer.Deserialize<Data>(File.ReadAllText(FilePath), Opt);
+                if (d != null) _d = d;
+            }
+        }
+        catch { }
+        _d.ThemeMode = T.NormalizeMode(_d.ThemeMode);
+        _d.StartupScheme ??= "";
+        _d.WindowBounds ??= "";
+        _d.LastDevice ??= "";
+        if (_d.LastCpuView < 0 || _d.LastCpuView > 7) _d.LastCpuView = 0;
+    }
+
+    public static string ThemeMode
+    {
+        get { EnsureLoaded(); return _d.ThemeMode; }
+        set { EnsureLoaded(); _d.ThemeMode = T.NormalizeMode(value); }
+    }
+
+    public static string StartupScheme
+    {
+        get { EnsureLoaded(); return _d.StartupScheme ?? ""; }
+        set { EnsureLoaded(); _d.StartupScheme = (value ?? "").Trim(); }
+    }
+
+    public static string WindowBounds
+    {
+        get { EnsureLoaded(); return _d.WindowBounds ?? ""; }
+        set { EnsureLoaded(); _d.WindowBounds = value ?? ""; }
+    }
+
+    public static string LastDevice
+    {
+        get { EnsureLoaded(); return _d.LastDevice ?? ""; }
+        set { EnsureLoaded(); _d.LastDevice = (value ?? "").Trim(); }
+    }
+
+    public static int LastCpuView
+    {
+        get { EnsureLoaded(); return _d.LastCpuView; }
+        set { EnsureLoaded(); _d.LastCpuView = value < 0 || value > 7 ? 0 : value; }
+    }
+
+    public static void Save()
+    {
+        try
+        {
+            EnsureLoaded();
+            Directory.CreateDirectory(ProfileStore.Dir);
+            File.WriteAllText(FilePath, JsonSerializer.Serialize(_d, Opt));
         }
         catch { }
     }
@@ -472,6 +701,59 @@ internal static class SchemeStore
         var list = Load();
         int removed = list.RemoveAll(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase));
         if (removed > 0) SaveAll(list);
+        if (string.Equals(AppSettings.StartupScheme, name, StringComparison.OrdinalIgnoreCase))
+        {
+            AppSettings.StartupScheme = "";
+            AppSettings.Save();
+        }
+    }
+
+    public static bool Rename(string oldName, string newName)
+    {
+        oldName = (oldName ?? "").Trim(); newName = (newName ?? "").Trim();
+        if (oldName.Length == 0 || newName.Length == 0) return false;
+        if (string.Equals(oldName, newName, StringComparison.OrdinalIgnoreCase)) return true;
+        var list = Load();
+        var it = list.FirstOrDefault(x => string.Equals(x.Name, oldName, StringComparison.OrdinalIgnoreCase));
+        if (it == null) return false;
+        if (list.Any(x => !ReferenceEquals(x, it) && string.Equals(x.Name, newName, StringComparison.OrdinalIgnoreCase))) return false;
+        it.Name = newName;
+        SaveAll(list);
+        if (string.Equals(AppSettings.StartupScheme, oldName, StringComparison.OrdinalIgnoreCase))
+        {
+            AppSettings.StartupScheme = newName;
+            AppSettings.Save();
+        }
+        return true;
+    }
+
+    public static bool Move(string name, int delta)
+    {
+        var list = Load();
+        int idx = list.FindIndex(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase));
+        int ni = idx + delta;
+        if (idx < 0 || ni < 0 || ni >= list.Count) return false;
+        (list[idx], list[ni]) = (list[ni], list[idx]);
+        SaveAll(list);
+        return true;
+    }
+
+    public static bool ImportJson(string json, string? preferredName, out string? importedName)
+    {
+        importedName = null;
+        var p = ProfileStore.FromJson(json);
+        if (p == null) return false;
+        var list = Load();
+        string baseName = string.IsNullOrWhiteSpace(preferredName)
+            ? (string.IsNullOrWhiteSpace(p.DeviceName) ? "导入方案" : p.DeviceName.Trim())
+            : preferredName!.Trim();
+        string name = baseName;
+        int n = 2;
+        while (list.Any(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase))) name = $"{baseName} ({n++})";
+        list.Insert(0, new ConfigScheme { Name = name, SavedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm"), Profile = p });
+        SaveAll(list);
+        importedName = name;
+        return true;
     }
 
     public static Profile Clone(Profile p)

@@ -16,15 +16,29 @@ internal sealed class HardwarePreset
     public string NavigateTo { get; init; } = "";
     public bool ReplacesAll { get; init; }
     public Action<Profile> Apply { get; init; } = _ => { };
+
+    // 服务器整机：点击后在二级窗口中选择内存容量与显卡数量
+    public Action<Profile, double, int>? ApplyServer { get; init; }
+    public double[] ServerMemoryChoicesGb { get; init; } = { 256, 512, 768, 1024, 4096 };
+    public int[] ServerGpuChoices { get; init; } = { 1, 2, 4, 8 };
+    public double ServerDefaultMemoryGb { get; init; } = 512;
+    public int ServerDefaultGpuCount { get; init; } = 2;
+    public string ServerCpuShort { get; init; } = "";
+    public string ServerCpuSummary { get; init; } = "";
+    public int ServerMemSpeedMhz { get; init; } = 8000;
+    public string ServerGpuName { get; init; } = "NVIDIA RTX PRO 6000 Blackwell";
+    public double ServerGpuMemGb { get; init; } = 96;
 }
 
 internal static class HardwarePresets
 {
-    public static readonly string[] Categories = { "品牌机", "处理器", "运行内存", "存储", "显卡", "网络", "扩展设备" };
+    public static readonly string[] Categories = { "品牌机", "服务器", "全家桶", "处理器", "运行内存", "存储", "显卡", "网络", "扩展设备" };
 
     public static List<HardwarePreset> For(string category) => category switch
     {
         "品牌机" => MachinePresets(),
+        "服务器" => ServerPresets(),
+        "全家桶" => FamilyPresets(),
         "处理器" => CpuPresets(),
         "运行内存" => MemoryPresets(),
         "存储" => DiskPresets(),
@@ -308,7 +322,398 @@ internal static class HardwarePresets
                 BrandEth("Intel(R) Ethernet Controller I226-V", "2.5 Gbps", 2.5, 1.6, 40, 68, 64, 110, false, ""),
                 BrandWifi("Intel(R) Wi-Fi 7 BE200 320MHz", "2882 Mbps", 2882, 0.3, 8, 38, 22, 96)
             },
-            335, 4880, 146000)
+            335, 4880, 146000),
+
+        // ---- 2025 新增品牌机 ----
+        Machine("戴尔", "Precision 3690", "戴尔 Precision 3690 Tower",
+            "整机套用 · i9-14900K · 64 GB DDR5 · RTX 4090 24 GB · 2 TB NVMe · 2.5GbE",
+            "PRECISION-3690", "Dell Inc.", "Precision 3690 Tower",
+            BrandCpu("Intel(R) Core(TM) i9-14900K", 24, 32, 3.20, 6.00, "2.3 MB", "32.0 MB", "36.0 MB"),
+            new MemSpec
+            {
+                InstalledGb = 64.0, TotalGb = 63.7, UsedGb = 21.5, SpeedMhz = 5600, Slots = 4, SlotsUsed = 2,
+                Type = "DDR5", FormFactor = "DIMM", HardwareReserved = "300 MB",
+                CompressedGb = 2.1, CachedGb = 25.5, CommittedGb = 32.5, CommitLimitGb = 69.5
+            }, 18.8, 24.2,
+            BrandDisk("Samsung SSD 990 PRO 2TB", "SSD (NVMe)", 1863.0, 1862.0),
+            BrandGpu("NVIDIA GeForce RTX 4090", 24.0, 31.9, NvDriver, NvDate, "332 MB", 1.8, 3.4),
+            new[] { BrandEth("Intel(R) Ethernet Controller I226-V", "2.5 Gbps", 2.5, 1.6, 36, 64, 60, 104) },
+            340, 4950, 150000),
+
+        Machine("惠普", "Z2 Tower G9", "惠普 Z2 Tower G9 工作站",
+            "整机套用 · i7-14700K · 32 GB DDR5 · RTX 4060 8 GB · 1 TB NVMe · 2.5GbE",
+            "HP-Z2-G9", "HP", "Z2 Tower G9",
+            BrandCpu("Intel(R) Core(TM) i7-14700K", 20, 28, 3.40, 5.60, "2.0 MB", "28.0 MB", "33.0 MB"),
+            new MemSpec
+            {
+                InstalledGb = 32.0, TotalGb = 31.8, UsedGb = 11.4, SpeedMhz = 5600, Slots = 4, SlotsUsed = 2,
+                Type = "DDR5", FormFactor = "DIMM", HardwareReserved = "230 MB",
+                CompressedGb = 1.2, CachedGb = 12.5, CommittedGb = 16.5, CommitLimitGb = 35.6
+            }, 9.6, 12.8,
+            BrandDisk("WD_BLACK SN770 1TB", "SSD (NVMe)", 931.5, 930.5),
+            BrandGpu("NVIDIA GeForce RTX 4060", 8.0, 15.9, NvDriver, NvDate, "332 MB", 0.7, 1.6),
+            new[] { BrandEth("Intel(R) Ethernet Controller I226-V", "2.5 Gbps", 2.5, 1.6, 32, 58, 52, 94) },
+            300, 4020, 121000),
+
+        Machine("联想", "ThinkCentre P900", "联想 ThinkCentre P900",
+            "整机套用 · i9-14900K · 64 GB DDR5 · RTX 4090 24 GB · 2 TB NVMe · 2.5GbE",
+            "THINKCENTRE-P900", "LENOVO", "ThinkCentre P900",
+            BrandCpu("Intel(R) Core(TM) i9-14900K", 24, 32, 3.20, 6.00, "2.3 MB", "32.0 MB", "36.0 MB"),
+            new MemSpec
+            {
+                InstalledGb = 64.0, TotalGb = 63.7, UsedGb = 19.8, SpeedMhz = 5600, Slots = 4, SlotsUsed = 2,
+                Type = "DDR5", FormFactor = "DIMM", HardwareReserved = "300 MB",
+                CompressedGb = 2.0, CachedGb = 24.0, CommittedGb = 30.0, CommitLimitGb = 69.5
+            }, 17.2, 22.6,
+            BrandDisk("Samsung SSD 990 PRO 2TB", "SSD (NVMe)", 1863.0, 1862.0),
+            BrandGpu("NVIDIA GeForce RTX 4090", 24.0, 31.9, NvDriver, NvDate, "332 MB", 1.8, 3.4),
+            new[] { BrandEth("Intel(R) Ethernet Controller I226-V", "2.5 Gbps", 2.5, 1.6, 34, 62, 56, 100) },
+            330, 4810, 144000),
+
+        Machine("华硕", "魔霸新锐 2025", "华硕 ROG 魔霸新锐 2025",
+            "整机套用 · Ryzen 9 9955HX · 32 GB DDR5 · RTX 5070 Ti Laptop 12 GB · 1 TB NVMe · Wi-Fi 7",
+            "ROG-STRIX-G16", "ASUSTeK COMPUTER INC.", "ROG Strix G16 2025",
+            BrandCpu("AMD Ryzen 9 9955HX 16-Core Processor", 16, 32, 2.50, 5.40, "1.3 MB", "16.0 MB", "64.0 MB"),
+            new MemSpec
+            {
+                InstalledGb = 32.0, TotalGb = 31.8, UsedGb = 11.8, SpeedMhz = 5600, Slots = 2, SlotsUsed = 2,
+                Type = "DDR5", FormFactor = "SODIMM", HardwareReserved = "230 MB",
+                CompressedGb = 1.3, CachedGb = 13.0, CommittedGb = 17.8, CommitLimitGb = 35.6
+            }, 9.8, 13.8,
+            BrandDisk("Samsung SSD 990 PRO 1TB", "SSD (NVMe)", 931.5, 930.5),
+            BrandGpu("NVIDIA GeForce RTX 5070 Ti Laptop GPU", 12.0, 15.9, NvDriver, NvDate, "332 MB", 1.1, 2.2),
+            new[]
+            {
+                BrandEth("Realtek Gaming 2.5GbE Family Controller", "2.5 Gbps", 2.5, 1.6, 38, 68, 62, 108, false, ""),
+                BrandWifi("Intel(R) Wi-Fi 7 BE200 320MHz", "2882 Mbps", 2882, 0.3, 8, 38, 22, 96)
+            },
+            310, 4520, 130000)
+    };
+
+    // ---------------- 服务器（点击后弹出二级窗口选择内存容量与显卡数量） ----------------
+    private static List<HardwarePreset> ServerPresets() => new()
+    {
+        ServerPreset(
+            "Supermicro", "EPYC 9006", "Supermicro EPYC 9996 GPU 服务器",
+            "服务器 · 256 核 / 512 线程 · 2.55 / 4.10 GHz · 1024 MB L3 · 内存 256–4096 GB · 1/2/4/8 张显卡",
+            "SMC-9996-GPU", "Supermicro", "AS-4125GS-TNRT2",
+            ServerCpu("AMD EPYC 9996 256-Core Processor", 256, 512, 2.55, 4.10, "20.0 MB", "256.0 MB", "1024.0 MB", 3, 9),
+            "AMD EPYC 9996", "256 核 / 512 线程 · 2.55 / 4.10 GHz · 1024 MB L3 · SP7",
+            8000, 512, 2),
+
+        ServerPreset(
+            "Supermicro", "EPYC 9006", "Supermicro EPYC 9686F 服务器",
+            "服务器 · 96 核 / 192 线程 · 4.05 / 5.30 GHz · 384 MB L3 · 内存 256–4096 GB · 1/2/4/8 张显卡",
+            "SMC-9686F", "Supermicro", "AS-2126HS-TN",
+            ServerCpu("AMD EPYC 9686F 96-Core Processor", 96, 192, 4.05, 5.30, "7.5 MB", "96.0 MB", "384.0 MB", 4, 11),
+            "AMD EPYC 9686F", "96 核 / 192 线程 · 4.05 / 5.30 GHz · 384 MB L3 · SP7",
+            8000, 512, 1),
+
+        ServerPreset(
+            "Dell", "EPYC 9005", "Dell PowerEdge R7725（EPYC 9965）",
+            "服务器 · 192 核 / 384 线程 · 2.25 / 3.70 GHz · 384 MB L3 · 内存 256–4096 GB · 1/2/4/8 张显卡",
+            "DELL-R7725", "Dell Inc.", "PowerEdge R7725",
+            ServerCpu("AMD EPYC 9965 192-Core Processor", 192, 384, 2.25, 3.70, "12.0 MB", "192.0 MB", "384.0 MB", 3, 9),
+            "AMD EPYC 9965", "192 核 / 384 线程 · 2.25 / 3.70 GHz · 384 MB L3 · SP5",
+            6400, 512, 2),
+
+        ServerPreset(
+            "浪潮", "EPYC 9005", "浪潮 NF5280M7（EPYC 9755）",
+            "服务器 · 128 核 / 256 线程 · 2.70 / 4.10 GHz · 512 MB L3 · 内存 256–4096 GB · 1/2/4/8 张显卡",
+            "INSPUR-NF5280M7", "Inspur", "NF5280M7",
+            ServerCpu("AMD EPYC 9755 128-Core Processor", 128, 256, 2.70, 4.10, "8.0 MB", "128.0 MB", "512.0 MB", 3, 9),
+            "AMD EPYC 9755", "128 核 / 256 线程 · 2.70 / 4.10 GHz · 512 MB L3 · SP5",
+            6400, 512, 2),
+
+        ServerPreset(
+            "Dell", "EPYC 9004", "Dell PowerEdge R7625（EPYC 9754）",
+            "服务器 · 128 核 / 256 线程 · 2.25 / 3.10 GHz · 256 MB L3 · 内存 256–4096 GB · 1/2/4/8 张显卡",
+            "DELL-R7625", "Dell Inc.", "PowerEdge R7625",
+            ServerCpu("AMD EPYC 9754 128-Core Processor", 128, 256, 2.25, 3.10, "8.0 MB", "128.0 MB", "256.0 MB", 3, 9),
+            "AMD EPYC 9754", "128 核 / 256 线程 · 2.25 / 3.10 GHz · 256 MB L3 · SP5",
+            4800, 1024, 2),
+
+        ServerPreset(
+            "联想", "Xeon 6", "联想 ThinkSystem SR650 V3（Xeon 6980P）",
+            "服务器 · 128 核 / 256 线程 · 2.00 / 3.30 GHz · 504 MB L3 · 内存 256–4096 GB · 1/2/4/8 张显卡",
+            "LENOVO-SR650V3", "LENOVO", "ThinkSystem SR650 V3",
+            ServerCpu("Intel(R) Xeon(R) 6980P", 128, 256, 2.00, 3.30, "8.0 MB", "256.0 MB", "504.0 MB", 3, 9),
+            "Intel Xeon 6980P", "128 核 / 256 线程 · 2.00 / 3.30 GHz · 504 MB L3",
+            6400, 512, 2)
+    };
+
+    private static CpuSpec ServerCpu(string name, int cores, int threads, double baseGhz, double boostGhz,
+        string l1, string l2, string l3, double loadLo, double loadHi)
+        => Cpu(name, cores, threads, baseGhz, boostGhz, l1, l2, l3, loadLo, loadHi);
+
+    private static DiskSpec ServerBootDisk() => BrandDisk("Samsung SSD PM1743 3.84TB", "SSD (NVMe)", 3576.0, 3575.0);
+
+    private static NetSpec ServerNet() =>
+        BrandEth("Broadcom NetXtreme-E BCM57454 25GbE", "25 Gbps", 25, 12.5, 90, 150, 140, 260);
+
+    private static HardwarePreset ServerPreset(
+        string company, string series, string title, string detail,
+        string deviceName, string manufacturer, string model,
+        CpuSpec cpu, string cpuShort, string cpuSummary, int memSpeedMhz,
+        double defaultMemGb, int defaultGpuCount)
+    {
+        const string gpuName = "NVIDIA RTX PRO 6000 Blackwell";
+        const double gpuMemGb = 96.0;
+        const double uptimeSeconds = 18 * 86400 + 7 * 3600 + 42 * 60 + 18;
+        return new HardwarePreset
+        {
+            Company = company, Series = series, Title = title, Detail = detail,
+            ActionText = "配置", NavigateTo = "系统", ReplacesAll = true,
+            ServerCpuShort = cpuShort, ServerCpuSummary = cpuSummary,
+            ServerMemSpeedMhz = memSpeedMhz,
+            ServerGpuName = gpuName, ServerGpuMemGb = gpuMemGb,
+            ServerDefaultMemoryGb = defaultMemGb, ServerDefaultGpuCount = defaultGpuCount,
+            ApplyServer = (p, memGb, gpuCount) =>
+            {
+                p.DeviceName = deviceName;
+                p.Manufacturer = manufacturer;
+                p.Model = model;
+                p.SystemType = "64 位操作系统, 基于 x64 的处理器";
+                p.OsName = "Microsoft Windows Server 2025 数据中心版";
+                p.OsVersion = "24H2";
+                p.OsBuild = "26100.2894";
+                p.Processor = cpu.Name;
+
+                // 每颗 CPU 独立实例，避免重复套用时共享旧范围
+                var c = CloneServerCpu(cpu);
+                c.Socket = 1;
+                p.Cpus.Clear();
+                p.Cpus.Add(c);
+                p.Cpu = c;
+                p.CpuLoadMin = c.LoadLo; p.CpuLoadMax = c.LoadHi;
+
+                var (mem, usedLo, usedHi, pagedLo, pagedHi, nonLo, nonHi) = ServerMemory(memGb, memSpeedMhz);
+                p.Mem = mem;
+                p.MemUsedMin = usedLo; p.MemUsedMax = usedHi;
+                p.PagedPoolMin = pagedLo; p.PagedPoolMax = pagedHi;
+                p.NonPagedPoolMin = nonLo; p.NonPagedPoolMax = nonHi;
+
+                var disk = ServerBootDisk();
+                disk.Index = 0;
+                p.Disks.Clear();
+                p.Disks.Add(disk);
+
+                p.Gpus.Clear();
+                int count = Math.Max(1, gpuCount);
+                for (int i = 0; i < count; i++)
+                    p.Gpus.Add(ServerGpu(i, gpuName, gpuMemGb, mem.TotalGb));
+
+                p.Nets.Clear();
+                p.Nets.Add(ServerNet());
+                p.Extras.Clear();
+
+                p.Processes = 240 + count * 8;
+                p.Threads = Math.Round(c.Threads * 12.4 + count * 160 + 860);
+                p.Handles = Math.Round(p.Threads * 44 + 52000);
+                p.ProcMin = null; p.ProcMax = null;
+                p.ThreadsMin = null; p.ThreadsMax = null;
+                p.HandlesMin = null; p.HandlesMax = null;
+                p.UptimeSeconds = (long)uptimeSeconds;
+            }
+        };
+    }
+
+    private static CpuSpec CloneServerCpu(CpuSpec src) => new()
+    {
+        Name = src.Name, Cores = src.Cores, Threads = src.Threads,
+        BaseGhz = src.BaseGhz, CurGhz = src.CurGhz, Socket = 1,
+        Virtualization = src.Virtualization, L1 = src.L1, L2 = src.L2, L3 = src.L3,
+        LoadMin = src.LoadMin, LoadMax = src.LoadMax, GhzMin = src.GhzMin, GhzMax = src.GhzMax
+    };
+
+    private static (MemSpec mem, double usedLo, double usedHi, double pagedLo, double pagedHi, double nonLo, double nonHi)
+        ServerMemory(double installedGb, int speedMhz)
+    {
+        double reserved = installedGb >= 4096 ? 4.2 : installedGb > 512 ? 2.2 : 1.4;
+        double total = Math.Round(installedGb - reserved, 1);
+        int slots = 24;
+        int used = installedGb switch
+        {
+            256 => 8,    // 32 GB × 8
+            512 => 8,    // 64 GB × 8
+            768 => 12,   // 64 GB × 12
+            1024 => 16,  // 64 GB × 16
+            4096 => 16,  // 256 GB × 16
+            _ => Math.Clamp((int)Math.Ceiling(installedGb / 64.0), 1, slots)
+        };
+        double usedMid = Math.Round(total * 0.24, 1);
+        double half = Math.Max(0.8, Math.Round(total * 0.02, 1));
+        double usedLo = Math.Max(0, Math.Round(usedMid - half, 1));
+        double usedHi = Math.Round(usedMid + half, 1);
+        double pagedMid = Math.Max(1.2, total * 0.019);
+        double pagedHalf = Math.Max(0.2, pagedMid * 0.075);
+        double nonMid = Math.Max(0.8, total * 0.011);
+        double nonHalf = Math.Max(0.15, nonMid * 0.09);
+        var mem = new MemSpec
+        {
+            InstalledGb = installedGb, TotalGb = total, UsedGb = usedMid,
+            SpeedMhz = speedMhz, Slots = slots, SlotsUsed = used,
+            Type = "DDR5", FormFactor = "RDIMM", HardwareReserved = $"{reserved:0.0} GB",
+            CompressedGb = Math.Round(usedMid * 0.16, 1),
+            CachedGb = Math.Round(total * 0.30, 1),
+            CommittedGb = Math.Round(usedMid * 1.35, 1),
+            CommitLimitGb = Math.Round(total * 1.18, 1)
+        };
+        return (mem, usedLo, usedHi,
+            Math.Round(pagedMid - pagedHalf, 2), Math.Round(pagedMid + pagedHalf, 2),
+            Math.Round(nonMid - nonHalf, 2), Math.Round(nonMid + nonHalf, 2));
+    }
+
+    private static GpuSpec ServerGpu(int index, string name, double memGb, double memTotalGb)
+    {
+        double shared = Math.Max(0.1, Math.Round(memTotalGb / 2.0, 1));
+        return new GpuSpec
+        {
+            Index = index, Name = name, MemGb = memGb, SharedGb = shared,
+            Driver = NvDriver, DriverDate = NvDate, DxVersion = "12 (FL 12.2)",
+            Location = $"PCI 总线 {index + 1}、设备 0、功能 0",
+            HardwareReserved = "332 MB", Load = 5, TempC = 46,
+            LoadMin = 3, LoadMax = 11, TempMin = 40, TempMax = 54,
+            DedMin = AutoCalc.GpuDedLo(memGb), DedMax = AutoCalc.GpuDedHi(memGb),
+            SharedMin = AutoCalc.GpuSharedLo(shared), SharedMax = AutoCalc.GpuSharedHi(shared)
+        };
+    }
+
+    // ---------------- 全家桶（整套品牌生态配置） ----------------
+    private static List<HardwarePreset> FamilyPresets() => new()
+    {
+        Machine("华硕", "ROG 全家桶", "ROG 全家桶（i9-14900K + RTX 4090）",
+            "全家桶套用 · i9-14900K · ROG STRIX Z790-E · 64 GB DDR5 · RTX 4090 24 GB · 990 PRO 2 TB · 龙神 III 360 水冷 · 雷神 II 1200W · 创世神 GR701 机箱 · PG32UCDM 显示器",
+            "ROG-GR701", "ASUSTeK COMPUTER INC.", "ROG STRIX Z790-E GAMING WIFI II",
+            BrandCpu("Intel(R) Core(TM) i9-14900K", 24, 32, 3.20, 6.00, "2.3 MB", "32.0 MB", "36.0 MB"),
+            new MemSpec
+            {
+                InstalledGb = 64.0, TotalGb = 63.7, UsedGb = 21.0, SpeedMhz = 6400, Slots = 4, SlotsUsed = 2,
+                Type = "DDR5", FormFactor = "DIMM", HardwareReserved = "300 MB",
+                CompressedGb = 2.1, CachedGb = 26.0, CommittedGb = 32.0, CommitLimitGb = 69.5
+            }, 18.4, 23.6,
+            BrandDisk("Samsung SSD 990 PRO 2TB", "SSD (NVMe)", 1863.0, 1862.0),
+            BrandGpu("NVIDIA GeForce RTX 4090", 24.0, 31.9, NvDriver, NvDate, "332 MB", 1.8, 3.4),
+            new[]
+            {
+                BrandEth("Intel(R) Ethernet Controller I226-V", "2.5 Gbps", 2.5, 1.6, 38, 68, 62, 108),
+                BrandWifi("Intel(R) Wi-Fi 7 BE200 320MHz", "2882 Mbps", 2882, 0.3, 8, 38, 22, 96)
+            },
+            350, 5120, 152000),
+
+        Machine("华硕", "ROG 全家桶", "ROG 全家桶 2026（9950X3D + RTX 5090）",
+            "全家桶套用 · Ryzen 9 9950X3D · ROG CROSSHAIR X870E HERO · 64 GB DDR5 6000 · RTX 5090 32 GB · 990 PRO 2 TB · 龙神 III 360 ARGB · 雷神 III 1200W · 创世神 GR701 · PG32UCDM",
+            "ROG-GR701-2026", "ASUSTeK COMPUTER INC.", "ROG CROSSHAIR X870E HERO",
+            BrandCpu("AMD Ryzen 9 9950X3D 16-Core Processor", 16, 32, 4.30, 5.70, "1.3 MB", "16.0 MB", "128.0 MB"),
+            new MemSpec
+            {
+                InstalledGb = 64.0, TotalGb = 63.7, UsedGb = 20.5, SpeedMhz = 6000, Slots = 4, SlotsUsed = 2,
+                Type = "DDR5", FormFactor = "DIMM", HardwareReserved = "300 MB",
+                CompressedGb = 2.0, CachedGb = 25.0, CommittedGb = 31.5, CommitLimitGb = 69.5
+            }, 18.2, 23.2,
+            BrandDisk("Samsung SSD 990 PRO 2TB", "SSD (NVMe)", 1863.0, 1862.0),
+            BrandGpu("NVIDIA GeForce RTX 5090", 32.0, 31.9, NvDriver, NvDate, "332 MB", 2.2, 4.0),
+            new[]
+            {
+                BrandEth("Realtek Gaming 2.5GbE Family Controller", "2.5 Gbps", 2.5, 1.6, 40, 72, 66, 114),
+                BrandWifi("Intel(R) Wi-Fi 7 BE200 320MHz", "2882 Mbps", 2882, 0.3, 8, 40, 24, 100)
+            },
+            365, 5480, 165000),
+
+        Machine("微星", "MPG 全家桶", "微星 MPG 全家桶（14900K + RTX 4080 SUPER）",
+            "全家桶套用 · i9-14900K · MPG Z790 CARBON WIFI · 64 GB DDR5 6000 · RTX 4080 SUPER 16 GB · SN850X 2 TB · MPG CORELIQUID D360 · MPG A1000G PCIE5 · MPG VELOX 100R · MPG 274URF QD",
+            "MSI-MPG-VELOX", "Micro-Star International Co., Ltd.", "MPG Z790 CARBON WIFI",
+            BrandCpu("Intel(R) Core(TM) i9-14900K", 24, 32, 3.20, 6.00, "2.3 MB", "32.0 MB", "36.0 MB"),
+            new MemSpec
+            {
+                InstalledGb = 64.0, TotalGb = 63.7, UsedGb = 20.0, SpeedMhz = 6000, Slots = 4, SlotsUsed = 2,
+                Type = "DDR5", FormFactor = "DIMM", HardwareReserved = "300 MB",
+                CompressedGb = 2.0, CachedGb = 24.0, CommittedGb = 30.5, CommitLimitGb = 69.5
+            }, 17.6, 22.4,
+            BrandDisk("WD_BLACK SN850X 2TB", "SSD (NVMe)", 1863.0, 1862.0),
+            BrandGpu("NVIDIA GeForce RTX 4080 SUPER", 16.0, 31.9, NvDriver, NvDate, "332 MB", 1.4, 2.8),
+            new[]
+            {
+                BrandEth("Realtek Gaming 2.5GbE Family Controller", "2.5 Gbps", 2.5, 1.6, 36, 64, 58, 104),
+                BrandWifi("Intel(R) Wi-Fi 7 BE200 320MHz", "2882 Mbps", 2882, 0.3, 8, 38, 22, 96)
+            },
+            335, 4980, 146000),
+
+        Machine("海盗船", "iCUE 全家桶", "海盗船 iCUE 全家桶（9950X3D + RTX 4090）",
+            "全家桶套用 · Ryzen 9 9950X3D · 64 GB Dominator Titanium DDR5 6000 · RTX 4090 24 GB · MP600 PRO XT 2 TB · iCUE LINK TITAN 360 RX LCD 水冷 · HX1200i 电源 · 5000D AIRFLOW 机箱 · K100 RGB 键盘",
+            "CORSAIR-5000D", "Corsair", "5000D AIRFLOW",
+            BrandCpu("AMD Ryzen 9 9950X3D 16-Core Processor", 16, 32, 4.30, 5.70, "1.3 MB", "16.0 MB", "128.0 MB"),
+            new MemSpec
+            {
+                InstalledGb = 64.0, TotalGb = 63.7, UsedGb = 21.5, SpeedMhz = 6000, Slots = 4, SlotsUsed = 2,
+                Type = "DDR5", FormFactor = "DIMM", HardwareReserved = "300 MB",
+                CompressedGb = 2.1, CachedGb = 25.5, CommittedGb = 32.5, CommitLimitGb = 69.5
+            }, 18.8, 24.2,
+            BrandDisk("Corsair MP600 PRO XT 2TB", "SSD (NVMe)", 1863.0, 1862.0),
+            BrandGpu("NVIDIA GeForce RTX 4090", 24.0, 31.9, NvDriver, NvDate, "332 MB", 1.8, 3.4),
+            new[]
+            {
+                BrandEth("Realtek Gaming 2.5GbE Family Controller", "2.5 Gbps", 2.5, 1.6, 38, 66, 62, 106),
+                BrandWifi("Intel(R) Wi-Fi 7 BE200 320MHz", "2882 Mbps", 2882, 0.3, 8, 38, 22, 96)
+            },
+            345, 5060, 150000),
+
+        Machine("联想", "拯救者全家桶", "联想拯救者全家桶（14900K + RTX 4090）",
+            "全家桶套用 · i9-14900K · 拯救者刃9000K 2024 平台 · 64 GB DDR5 · RTX 4090 24 GB · 990 PRO 2 TB · 拯救者 360 水冷 · 拯救者 1000W 电源 · 27Q-10 显示器 · K7 机械键盘 · M7 无线鼠标",
+            "LEGION-9000K", "LENOVO", "90V7000ACD",
+            BrandCpu("Intel(R) Core(TM) i9-14900K", 24, 32, 3.20, 6.00, "2.3 MB", "32.0 MB", "36.0 MB"),
+            new MemSpec
+            {
+                InstalledGb = 64.0, TotalGb = 63.7, UsedGb = 20.5, SpeedMhz = 5600, Slots = 4, SlotsUsed = 2,
+                Type = "DDR5", FormFactor = "DIMM", HardwareReserved = "300 MB",
+                CompressedGb = 2.0, CachedGb = 24.5, CommittedGb = 31.0, CommitLimitGb = 69.5
+            }, 18.0, 23.0,
+            BrandDisk("Samsung SSD 990 PRO 2TB", "SSD (NVMe)", 1863.0, 1862.0),
+            BrandGpu("NVIDIA GeForce RTX 4090", 24.0, 31.9, NvDriver, NvDate, "332 MB", 1.8, 3.4),
+            new[]
+            {
+                BrandEth("Realtek Gaming 2.5GbE Family Controller", "2.5 Gbps", 2.5, 1.6, 38, 66, 62, 106),
+                BrandWifi("Intel(R) Wi-Fi 7 BE200 320MHz", "2882 Mbps", 2882, 0.3, 8, 38, 22, 96)
+            },
+            340, 4980, 148000),
+
+        Machine("联力", "O11D 全家桶", "联力 O11D 全家桶（9950X3D + RTX 5090）",
+            "全家桶套用 · Ryzen 9 9950X3D · 64 GB DDR5 6400 · RTX 5090 32 GB · 990 PRO 2 TB · O11D EVO RGB 机箱 · 隐流 360 水冷 · EDGE 1200W 电源 · UNI FAN TL 120 × 7 · Strimer Wireless",
+            "LIANLI-O11D", "LIAN LI", "O11D EVO RGB",
+            BrandCpu("AMD Ryzen 9 9950X3D 16-Core Processor", 16, 32, 4.30, 5.70, "1.3 MB", "16.0 MB", "128.0 MB"),
+            new MemSpec
+            {
+                InstalledGb = 64.0, TotalGb = 63.7, UsedGb = 22.0, SpeedMhz = 6400, Slots = 4, SlotsUsed = 2,
+                Type = "DDR5", FormFactor = "DIMM", HardwareReserved = "300 MB",
+                CompressedGb = 2.2, CachedGb = 26.5, CommittedGb = 33.0, CommitLimitGb = 69.5
+            }, 19.2, 24.8,
+            BrandDisk("Samsung SSD 990 PRO 2TB", "SSD (NVMe)", 1863.0, 1862.0),
+            BrandGpu("NVIDIA GeForce RTX 5090", 32.0, 31.9, NvDriver, NvDate, "332 MB", 2.2, 4.0),
+            new[]
+            {
+                BrandEth("Realtek PCIe 5GbE Family Controller", "5 Gbps", 5.0, 2.6, 48, 88, 82, 144),
+                BrandWifi("Intel(R) Wi-Fi 7 BE200 320MHz", "2882 Mbps", 2882, 0.3, 8, 40, 24, 100)
+            },
+            370, 5560, 168000),
+
+        Machine("华硕", "ProArt 全家桶", "华硕 ProArt 全家桶（Ultra 9 285K + RTX 4080 SUPER）",
+            "全家桶套用 · Core Ultra 9 285K · ProArt Z890-CREATOR WIFI · 96 GB DDR5 6400 · RTX 4080 SUPER 16 GB · 990 PRO 4 TB · ProArt LC 360 水冷 · ProArt PA602 机箱 · ProArt 32 4K 显示器",
+            "PROART-PA602", "ASUSTeK COMPUTER INC.", "ProArt Z890-CREATOR WIFI",
+            BrandCpu("Intel(R) Core(TM) Ultra 9 285K", 24, 24, 3.70, 5.70, "2.4 MB", "40.0 MB", "36.0 MB"),
+            new MemSpec
+            {
+                InstalledGb = 96.0, TotalGb = 95.6, UsedGb = 29.0, SpeedMhz = 6400, Slots = 4, SlotsUsed = 2,
+                Type = "DDR5", FormFactor = "DIMM", HardwareReserved = "450 MB",
+                CompressedGb = 2.8, CachedGb = 38.0, CommittedGb = 44.0, CommitLimitGb = 107.0
+            }, 25.5, 33.0,
+            BrandDisk("Samsung SSD 990 PRO 4TB", "SSD (NVMe)", 3726.0, 3725.0),
+            BrandGpu("NVIDIA GeForce RTX 4080 SUPER", 16.0, 47.8, NvDriver, NvDate, "332 MB", 1.4, 2.8),
+            new[]
+            {
+                BrandEth("Marvell AQtion AQC113 10GbE", "10 Gbps", 10, 5.0, 55, 100, 80, 160),
+                BrandWifi("Intel(R) Wi-Fi 7 BE200 320MHz", "2882 Mbps", 2882, 0.3, 8, 38, 22, 96)
+            },
+            340, 5020, 149000)
     };
 
     private const string NvDriver = "32.0.16.2101";
@@ -423,19 +828,22 @@ internal static class HardwarePresets
         // AMD EPYC
         CpuItem("AMD", "EPYC 9006", "AMD EPYC 9996",
             "256 核 / 512 线程 · 2.55 GHz 基准 / 4.10 GHz 加速 · 1024 MB L3 · SP7",
-            Cpu("AMD EPYC 9996 256-Core Processor", 256, 512, 2.55, 3.60, "20.0 MB", "256.0 MB", "1024.0 MB", 2, 7)),
+            Cpu("AMD EPYC 9996 256-Core Processor", 256, 512, 2.55, 4.10, "20.0 MB", "256.0 MB", "1024.0 MB", 2, 7)),
+        CpuItem("AMD", "EPYC 9006", "AMD EPYC 9686F",
+            "96 核 / 192 线程 · 4.05 GHz 基准 / 5.30 GHz 加速 · 384 MB L3 · SP7",
+            Cpu("AMD EPYC 9686F 96-Core Processor", 96, 192, 4.05, 5.30, "7.5 MB", "96.0 MB", "384.0 MB", 2, 7)),
         CpuItem("AMD", "EPYC 9005", "AMD EPYC 9965",
             "192 核 / 384 线程 · 2.25 GHz 基准 / 3.70 GHz 加速 · 384 MB L3 · SP5",
-            Cpu("AMD EPYC 9965 192-Core Processor", 192, 384, 2.25, 3.35, "12.0 MB", "192.0 MB", "384.0 MB", 2, 7)),
+            Cpu("AMD EPYC 9965 192-Core Processor", 192, 384, 2.25, 3.70, "12.0 MB", "192.0 MB", "384.0 MB", 2, 7)),
         CpuItem("AMD", "EPYC 9005", "AMD EPYC 9755",
             "128 核 / 256 线程 · 2.70 GHz 基准 / 4.10 GHz 加速 · 512 MB L3 · SP5",
-            Cpu("AMD EPYC 9755 128-Core Processor", 128, 256, 2.70, 3.70, "8.0 MB", "128.0 MB", "512.0 MB", 2, 7)),
+            Cpu("AMD EPYC 9755 128-Core Processor", 128, 256, 2.70, 4.10, "8.0 MB", "128.0 MB", "512.0 MB", 2, 7)),
         CpuItem("AMD", "EPYC 9004", "AMD EPYC 9754",
             "128 核 / 256 线程 · 2.25 GHz 基准 / 3.10 GHz 加速 · 256 MB L3 · SP5",
-            Cpu("AMD EPYC 9754 128-Core Processor", 128, 256, 2.25, 3.00, "8.0 MB", "128.0 MB", "256.0 MB", 2, 7)),
+            Cpu("AMD EPYC 9754 128-Core Processor", 128, 256, 2.25, 3.10, "8.0 MB", "128.0 MB", "256.0 MB", 2, 7)),
         CpuItem("AMD", "EPYC 9004", "AMD EPYC 9684X",
             "96 核 / 192 线程 · 2.55 GHz 基准 / 3.70 GHz 加速 · 1152 MB L3 · SP5",
-            Cpu("AMD EPYC 9684X 96-Core Processor", 96, 192, 2.55, 3.45, "6.0 MB", "96.0 MB", "1152.0 MB", 2, 7)),
+            Cpu("AMD EPYC 9684X 96-Core Processor", 96, 192, 2.55, 3.70, "6.0 MB", "96.0 MB", "1152.0 MB", 2, 7)),
         CpuItem("AMD", "EPYC 9004", "AMD EPYC 9654",
             "96 核 / 192 线程 · 2.40 GHz 基准 / 3.70 GHz 加速 · 384 MB L3 · SP5",
             Cpu("AMD EPYC 9654 96-Core Processor", 96, 192, 2.40, 3.35, "6.0 MB", "96.0 MB", "384.0 MB", 2, 7)),
@@ -450,6 +858,9 @@ internal static class HardwarePresets
         CpuItem("AMD", "Ryzen 9000", "AMD Ryzen 9 9950X",
             "16 核 / 32 线程 · 4.30 GHz 基准 / 5.70 GHz 加速 · 64 MB L3 · AM5",
             Cpu("AMD Ryzen 9 9950X 16-Core Processor", 16, 32, 4.30, 5.40, "1.3 MB", "16.0 MB", "64.0 MB", 3, 9)),
+        CpuItem("AMD", "Ryzen 9000", "AMD Ryzen 9 9900X3D",
+            "12 核 / 24 线程 · 4.40 GHz 基准 / 5.50 GHz 加速 · 128 MB L3 · AM5",
+            Cpu("AMD Ryzen 9 9900X3D 12-Core Processor", 12, 24, 4.40, 5.20, "0.9 MB", "12.0 MB", "128.0 MB", 3, 9)),
         CpuItem("AMD", "Ryzen 9000", "AMD Ryzen 9 9900X",
             "12 核 / 24 线程 · 4.40 GHz 基准 / 5.60 GHz 加速 · 64 MB L3 · AM5",
             Cpu("AMD Ryzen 9 9900X 12-Core Processor", 12, 24, 4.40, 5.30, "0.9 MB", "12.0 MB", "64.0 MB", 3, 9)),
@@ -485,6 +896,9 @@ internal static class HardwarePresets
         CpuItem("Intel", "Core Ultra 200S", "Intel Core Ultra 7 265K",
             "20 核 / 20 线程 · 3.90 GHz 基准 / 5.50 GHz 加速 · 30 MB L3 · LGA1851",
             Cpu("Intel(R) Core(TM) Ultra 7 265K", 20, 20, 3.90, 5.20, "2.0 MB", "36.0 MB", "30.0 MB", 3, 9)),
+        CpuItem("Intel", "Core Ultra 200S", "Intel Core Ultra 5 245K",
+            "14 核 / 14 线程 · 4.20 GHz 基准 / 5.20 GHz 加速 · 24 MB L3 · LGA1851",
+            Cpu("Intel(R) Core(TM) Ultra 5 245K", 14, 14, 4.20, 4.95, "1.3 MB", "26.0 MB", "24.0 MB", 3, 9)),
         CpuItem("Intel", "Core 14 代", "Intel Core i9-14900K",
             "24 核 / 32 线程 · 3.20 GHz 基准 / 6.00 GHz 加速 · 36 MB L3 · LGA1700",
             Cpu("Intel(R) Core(TM) i9-14900K", 24, 32, 3.20, 5.50, "2.3 MB", "32.0 MB", "36.0 MB", 3, 9)),
@@ -762,11 +1176,15 @@ internal static class HardwarePresets
         GpuItem("NVIDIA", "GeForce RTX 30", "NVIDIA GeForce RTX 3060", 12, 1.0, 2.2, "12 GB GDDR6 · 驱动 32.0.16.2101", "32.0.16.2101", "2026/10/19", "12 (FL 12.2)", "332 MB"),
         // NVIDIA 专业卡
         GpuItem("NVIDIA", "RTX PRO", "NVIDIA RTX PRO 6000 Blackwell", 96, 2.5, 5.0, "Workstation Edition · 96 GB GDDR7 ECC · 驱动 32.0.16.2101", "32.0.16.2101", "2026/10/19", "12 (FL 12.2)", "332 MB"),
+        GpuItem("NVIDIA", "RTX PRO", "NVIDIA RTX PRO 5000 Blackwell", 48, 1.8, 3.6, "Workstation Edition · 48 GB GDDR7 ECC · 驱动 32.0.16.2101", "32.0.16.2101", "2026/10/19", "12 (FL 12.2)", "332 MB"),
+        GpuItem("NVIDIA", "GeForce RTX 50 Laptop", "NVIDIA GeForce RTX 5090 Laptop GPU", 24, 1.6, 3.2, "24 GB GDDR7 · Laptop GPU · 驱动 32.0.16.2101", "32.0.16.2101", "2026/10/19", "12 (FL 12.2)", "332 MB"),
+        GpuItem("NVIDIA", "GeForce RTX 50 Laptop", "NVIDIA GeForce RTX 5080 Laptop GPU", 16, 1.3, 2.6, "16 GB GDDR7 · Laptop GPU · 驱动 32.0.16.2101", "32.0.16.2101", "2026/10/19", "12 (FL 12.2)", "332 MB"),
         GpuItem("NVIDIA", "RTX A", "NVIDIA RTX A6000", 48, 2.5, 5.0, "48 GB GDDR6 ECC · 驱动 32.0.16.2101", "32.0.16.2101", "2026/10/19", "12 (FL 12.2)", "332 MB"),
 
         // AMD
         GpuItem("AMD", "Radeon RX 9000", "AMD Radeon RX 9070 XT", 16, 1.2, 2.6, "16 GB GDDR6 · 驱动 32.0.21025.1024", "32.0.21025.1024", "2026/10/12", "12 (FL 12.2)", "256 MB"),
         GpuItem("AMD", "Radeon RX 9000", "AMD Radeon RX 9070", 16, 1.2, 2.6, "16 GB GDDR6 · 驱动 32.0.21025.1024", "32.0.21025.1024", "2026/10/12", "12 (FL 12.2)", "256 MB"),
+        GpuItem("AMD", "Radeon RX 9000", "AMD Radeon RX 9060 XT", 16, 1.0, 2.2, "16 GB GDDR6 · 驱动 32.0.21025.1024", "32.0.21025.1024", "2026/10/12", "12 (FL 12.2)", "256 MB"),
         GpuItem("AMD", "Radeon RX 7000", "AMD Radeon RX 7900 XTX", 24, 1.8, 3.4, "24 GB GDDR6 · 驱动 32.0.21025.1024", "32.0.21025.1024", "2026/10/12", "12 (FL 12.2)", "256 MB"),
         GpuItem("AMD", "Radeon RX 7000", "AMD Radeon RX 7900 XT", 20, 1.6, 3.2, "20 GB GDDR6 · 驱动 32.0.21025.1024", "32.0.21025.1024", "2026/10/12", "12 (FL 12.2)", "256 MB"),
         GpuItem("AMD", "Radeon RX 7000", "AMD Radeon RX 7800 XT", 16, 1.2, 2.6, "16 GB GDDR6 · 驱动 32.0.21025.1024", "32.0.21025.1024", "2026/10/12", "12 (FL 12.2)", "256 MB"),

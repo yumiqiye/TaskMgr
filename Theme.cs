@@ -5,35 +5,50 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
+using Microsoft.Win32;
 
 namespace TaskMgr;
 
-// 颜色/字号全部取自真实 taskmgr.exe 性能页截图（125% 缩放实测）
+// 颜色/字号全部取自真实 taskmgr.exe 性能页截图（125% 缩放实测），支持浅色 / 深色主题
 public static class T
 {
     public static float Scale = 1f;
+    public static bool Dark { get; private set; }
+    public static string ThemeMode { get; private set; } = "system";
 
     public static void Init(float scale) => Scale = scale;
     public static int P(float dip) => (int)Math.Round(dip * Scale);
     public static float Q(float dip) => dip * Scale;
 
-    public static readonly Color Bg = Color.FromArgb(255, 255, 255);
-    public static readonly Color Rail = Color.FromArgb(238, 244, 249);
-    public static readonly Color RailLine = Color.FromArgb(224, 230, 234);
-    public static readonly Color HeaderLine = Color.FromArgb(240, 240, 240);
-    public static readonly Color Text = Color.FromArgb(27, 27, 27);
-    public static readonly Color Sub = Color.FromArgb(95, 95, 95);
-    public static readonly Color TileBorder = Color.FromArgb(45, 45, 45);
-    public static readonly Color HeaderSep = Color.FromArgb(232, 232, 232);
-    public static readonly Color TileSel = Color.FromArgb(246, 246, 246);
-    public static readonly Color ThumbBorder = Color.FromArgb(117, 117, 117);
-    public static readonly Color Grid = Color.FromArgb(235, 235, 235);
-    public static readonly Color Fill = Color.FromArgb(195, 236, 250);
-    public static readonly Color LineCol = Color.FromArgb(28, 128, 159);
-    public static readonly Color Accent = Color.FromArgb(41, 113, 127);
-    public static readonly Color Pill = Color.FromArgb(230, 235, 240);
-    public static readonly Color FieldLine = Color.FromArgb(180, 180, 180);
-    public static readonly Color Save = Color.FromArgb(0, 103, 192);
+    // 浅色（默认）
+    public static Color Bg = Color.FromArgb(255, 255, 255);
+    public static Color Card = Color.FromArgb(255, 255, 255);
+    public static Color Rail = Color.FromArgb(238, 244, 249);
+    public static Color RailLine = Color.FromArgb(224, 230, 234);
+    public static Color HeaderLine = Color.FromArgb(240, 240, 240);
+    public static Color Text = Color.FromArgb(27, 27, 27);
+    public static Color Sub = Color.FromArgb(95, 95, 95);
+    public static Color TileBorder = Color.FromArgb(45, 45, 45);
+    public static Color HeaderSep = Color.FromArgb(232, 232, 232);
+    public static Color TileSel = Color.FromArgb(246, 246, 246);
+    public static Color ThumbBorder = Color.FromArgb(117, 117, 117);
+    public static Color Grid = Color.FromArgb(235, 235, 235);
+    public static Color Fill = Color.FromArgb(195, 236, 250);
+    public static Color LineCol = Color.FromArgb(28, 128, 159);
+    public static Color Accent = Color.FromArgb(41, 113, 127);
+    public static Color Pill = Color.FromArgb(230, 235, 240);
+    public static Color FieldLine = Color.FromArgb(180, 180, 180);
+    public static Color Save = Color.FromArgb(0, 103, 192);
+    public static Color InputBg = Color.FromArgb(255, 255, 255);
+    public static Color HoverRow = Color.FromArgb(245, 247, 249);
+    public static Color WindowBorder = Color.FromArgb(210, 210, 210);
+    public static Color MenuBg = Color.FromArgb(255, 255, 255);
+    public static Color MenuBorder = Color.FromArgb(215, 215, 215);
+    public static Color MenuSep = Color.FromArgb(235, 235, 235);
+    public static Color MenuHover = Color.FromArgb(240, 240, 240);
+    public static Color MenuDisabled = Color.FromArgb(165, 165, 165);
+    public static Color MenuShortcut = Color.FromArgb(70, 70, 70);
+    public static Color ScrollThumb = Color.FromArgb(150, 150, 150);
 
     // 逆向自 C:\Windows\System32\taskmgr.exe（10.0.29698）：
     // 1) 性能详情页不是 XAML，而是 DirectUI 原生视图（源码路径 base\diagnosis\pdui\atm\main\cpuview.cpp、
@@ -47,6 +62,138 @@ public static class T
     public const string FamLatin = "Segoe UI";
     public const string FamLatinSemi = "Segoe UI Semibold";
     public const string FamDisplaySemi = "Segoe UI Variable Display Semib";
+
+    public static bool SystemUsesDark()
+    {
+        try
+        {
+            using var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            if (k?.GetValue("AppsUseLightTheme") is int v) return v == 0;
+        }
+        catch { }
+        return false;
+    }
+
+    public static string NormalizeMode(string? mode)
+    {
+        mode = (mode ?? "").Trim().ToLowerInvariant();
+        return mode is "light" or "dark" or "system" ? mode : "system";
+    }
+
+    public static string ModeFromLabel(string label) => label switch
+    {
+        "浅色" or "Light" => "light",
+        "深色" or "Dark" => "dark",
+        _ => "system"
+    };
+
+    public static string LabelFromMode(string mode) => NormalizeMode(mode) switch
+    {
+        "light" => "浅色",
+        "dark" => "深色",
+        _ => "跟随系统"
+    };
+
+    // 返回实际明暗是否发生变化，供“跟随系统”实时切换判断
+    public static bool ApplyTheme(string? mode)
+    {
+        bool oldDark = Dark;
+        ThemeMode = NormalizeMode(mode);
+        Dark = ThemeMode == "dark" || (ThemeMode == "system" && SystemUsesDark());
+        if (!Dark)
+        {
+            Bg = Color.FromArgb(255, 255, 255);
+            Card = Color.FromArgb(255, 255, 255);
+            Rail = Color.FromArgb(238, 244, 249);
+            RailLine = Color.FromArgb(224, 230, 234);
+            HeaderLine = Color.FromArgb(240, 240, 240);
+            Text = Color.FromArgb(27, 27, 27);
+            Sub = Color.FromArgb(95, 95, 95);
+            TileBorder = Color.FromArgb(45, 45, 45);
+            HeaderSep = Color.FromArgb(232, 232, 232);
+            TileSel = Color.FromArgb(246, 246, 246);
+            ThumbBorder = Color.FromArgb(117, 117, 117);
+            Grid = Color.FromArgb(235, 235, 235);
+            Fill = Color.FromArgb(195, 236, 250);
+            LineCol = Color.FromArgb(28, 128, 159);
+            Accent = Color.FromArgb(41, 113, 127);
+            Pill = Color.FromArgb(230, 235, 240);
+            FieldLine = Color.FromArgb(180, 180, 180);
+            Save = Color.FromArgb(0, 103, 192);
+            InputBg = Color.FromArgb(255, 255, 255);
+            HoverRow = Color.FromArgb(245, 247, 249);
+            WindowBorder = Color.FromArgb(210, 210, 210);
+            MenuBg = Color.FromArgb(255, 255, 255);
+            MenuBorder = Color.FromArgb(215, 215, 215);
+            MenuSep = Color.FromArgb(235, 235, 235);
+            MenuHover = Color.FromArgb(240, 240, 240);
+            MenuDisabled = Color.FromArgb(165, 165, 165);
+            MenuShortcut = Color.FromArgb(70, 70, 70);
+            ScrollThumb = Color.FromArgb(150, 150, 150);
+        }
+        else
+        {
+            // Windows 11 24H2 任务管理器深色（Mica Dark 近似色）
+            Bg = Color.FromArgb(32, 32, 32);
+            Card = Color.FromArgb(32, 32, 32);
+            Rail = Color.FromArgb(28, 28, 28);
+            RailLine = Color.FromArgb(52, 52, 52);
+            HeaderLine = Color.FromArgb(56, 56, 56);
+            Text = Color.FromArgb(255, 255, 255);
+            Sub = Color.FromArgb(176, 176, 176);
+            TileBorder = Color.FromArgb(120, 120, 120);
+            HeaderSep = Color.FromArgb(62, 62, 62);
+            TileSel = Color.FromArgb(45, 45, 45);
+            ThumbBorder = Color.FromArgb(118, 118, 118);
+            Grid = Color.FromArgb(58, 58, 58);
+            Fill = Color.FromArgb(37, 74, 88);
+            LineCol = Color.FromArgb(76, 194, 255);
+            Accent = Color.FromArgb(76, 194, 255);
+            Pill = Color.FromArgb(58, 58, 58);
+            FieldLine = Color.FromArgb(105, 105, 105);
+            Save = Color.FromArgb(0, 120, 212);
+            InputBg = Color.FromArgb(48, 48, 48);
+            HoverRow = Color.FromArgb(58, 58, 58);
+            WindowBorder = Color.FromArgb(58, 58, 58);
+            MenuBg = Color.FromArgb(43, 43, 43);
+            MenuBorder = Color.FromArgb(70, 70, 70);
+            MenuSep = Color.FromArgb(66, 66, 66);
+            MenuHover = Color.FromArgb(58, 58, 58);
+            MenuDisabled = Color.FromArgb(125, 125, 125);
+            MenuShortcut = Color.FromArgb(190, 190, 190);
+            ScrollThumb = Color.FromArgb(108, 108, 108);
+        }
+        return oldDark != Dark;
+    }
+
+    // 跟随系统模式下，系统切换浅色/深色时重新读取并更新主题；返回是否发生变化
+    public static bool RefreshSystemTheme()
+    {
+        if (ThemeMode != "system") return false;
+        bool want = SystemUsesDark();
+        if (want == Dark) return false;
+        ApplyTheme("system");
+        return true;
+    }
+
+    // 深色模式下把浅色图表填充压暗、折线提亮，保持各设备原本色相
+    public static Color ChartFill(Color c)
+    {
+        if (!Dark) return c;
+        return Color.FromArgb(
+            Math.Min(255, (int)(c.R * 0.30 + 18)),
+            Math.Min(255, (int)(c.G * 0.30 + 18)),
+            Math.Min(255, (int)(c.B * 0.30 + 18)));
+    }
+
+    public static Color ChartLine(Color c)
+    {
+        if (!Dark) return c;
+        int r = Math.Min(255, (int)(c.R * 1.15 + 55));
+        int g = Math.Min(255, (int)(c.G * 1.15 + 55));
+        int b = Math.Min(255, (int)(c.B * 1.15 + 55));
+        return Color.FromArgb(r, g, b);
+    }
 
     private static readonly HashSet<string> Installed = LoadInstalled();
     private static HashSet<string> LoadInstalled()

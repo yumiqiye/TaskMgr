@@ -72,6 +72,32 @@ public class PerfPage : Control
     private CpuState[] _cpuStates = Array.Empty<CpuState>();
     private int _lastCpuView = 0;
 
+    public event Action? ViewStateChanged;
+
+    // 场景切换过渡：把旧范围和新范围做 12 秒平滑插值，避免实时数值瞬间跳变
+    private sealed class LoadRanges
+    {
+        public double[] CpuLo = Array.Empty<double>(), CpuHi = Array.Empty<double>(), GhzLo = Array.Empty<double>(), GhzHi = Array.Empty<double>();
+        public double MemLo, MemHi, PagedLo, PagedHi, NonPagedLo, NonPagedHi;
+        public double MemBaseUsed, MemCached, MemCompressed, MemCommitted, MemCommitLimit;
+        public double[] DiskLdLo = Array.Empty<double>(), DiskLdHi = Array.Empty<double>();
+        public double[] RespLo = Array.Empty<double>(), RespHi = Array.Empty<double>();
+        public double[] ReadLo = Array.Empty<double>(), ReadHi = Array.Empty<double>();
+        public double[] WriteLo = Array.Empty<double>(), WriteHi = Array.Empty<double>();
+        public double[] GpuLdLo = Array.Empty<double>(), GpuLdHi = Array.Empty<double>(), TempLo = Array.Empty<double>(), TempHi = Array.Empty<double>();
+        public double[] DedLo = Array.Empty<double>(), DedHi = Array.Empty<double>(), SharedLo = Array.Empty<double>(), SharedHi = Array.Empty<double>();
+        public double[] NetSLo = Array.Empty<double>(), NetSHi = Array.Empty<double>(), NetRLo = Array.Empty<double>(), NetRHi = Array.Empty<double>();
+        public double[] ExtraLo = Array.Empty<double>(), ExtraHi = Array.Empty<double>();
+        public double ProcLo, ProcHi, ThreadsLo, ThreadsHi, HandlesLo, HandlesHi;
+    }
+    private sealed class RangeTransition
+    {
+        public LoadRanges From = null!, To = null!;
+        public int Step;
+    }
+    private RangeTransition? _rangeTransition;
+    private const int ScenarioTicks = 12;
+
     private readonly Random rnd = new();
 
     // 平滑随机游走：带惯性的 Ornstein-Uhlenbeck 过程（噪声→速度→位置），
@@ -114,6 +140,8 @@ public class PerfPage : Control
     private Font _fLabelL = null!, _fLabelC = null!, _fValueL = null!, _fValueC = null!, _fCapL = null!, _fCapC = null!;
     private Font _fTileL = null!, _fTileC = null!, _fSubL = null!, _fSubC = null!, _fAxisL = null!, _fAxisC = null!, _fNetBigL = null!, _fNetBigC = null!;
     private bool _fonts;
+    private readonly Dictionary<int, (Font l, Font c)> _bigFitFonts = new();
+    internal MainForm? Host;
 
     public PerfPage(Profile p)
     {
@@ -131,14 +159,13 @@ public class PerfPage : Control
         // 字体来自逆向 taskmgr.exe：详情页为 DirectUI 视图，UIFILE #30001 用 gtf(TASKMANAGER,…) 主题字体，
         // 二进制内字体表（0x2FE740）为经典 Segoe UI（Regular / SemiBold）+ Microsoft YaHei UI。
         // 大标题 “CPU” 28 DIP（真机 64×27 px；Segoe UI Variable Display Semibold 27–28 最接近）
-        // 字体依据真机 1700×994 截图逐字重核对：大标题/磁贴标题 SemiBold，大数值/型号/标签/副行均为 Regular。
-        // 以上结论均来自 1700×994 真机截图与渲染探针的墨迹面积/包围盒比对：
-        //  - 中文大标题 “内存” 真机 67×33、墨量 639 ≈ 雅黑 UI Regular 35px（706/649），Bold 则高达 1078/931 → Regular
-        //  - 拉丁大标题 “CPU” 真机 64×27、墨量 483 ≈ Segoe UI Semibold 36.5px（约 64×26）→ 29.2 DIP
-        //  - 右上型号 “32.0 GB DDR4” 真机 135×15、墨量 596 ≈ Segoe UI Semibold 21.25px（135×15 / 646）→ Semibold 17
-        //  - 磁贴中文标题 “内存” 真机 38×17、墨量 173 ≈ 雅黑 UI Regular 20px（38×17 / 164）→ Regular 16
-        _fBigTitleL = T.Make(T.FamLatinSemi, 28f); _fBigTitleC = T.Make(T.FamCjk, 28.4f);
-        _fBigL = T.Make(T.FamLatin, 21.5f); _fBigC = T.Make(T.FamCjk, 21.5f);
+        // 真机 24H2 截图核对：
+        //  - 拉丁大标题 “CPU” 64×27 ≈ Segoe UI Semibold 28 DIP；中文大标题 “内存” 65×33 ≈ 雅黑 UI Bold 28
+        //  - 右上型号 “32.0 GB DDR4” 135×15 ≈ Segoe UI Semibold 16.8 DIP
+        //  - 大数值 “5.12 GHz” 103×19、竖笔 2px ≈ Segoe UI Semibold 21.5 DIP（Regular 太细）
+        //  - 磁贴中文标题 “内存” 38×17 ≈ 雅黑 UI Regular 16 DIP；标签/副行/右侧值 Regular
+        _fBigTitleL = T.Make(T.FamLatinSemi, 28f); _fBigTitleC = T.Make(T.FamCjk, 28.4f, FontStyle.Bold);
+        _fBigL = T.Make(T.FamLatinSemi, 21.5f); _fBigC = T.Make(T.FamCjk, 21.5f, FontStyle.Bold);
         _fModelL = T.Make(T.FamLatinSemi, 16.8f); _fModelC = T.Make(T.FamCjk, 17f);
         // 右侧信息标签 12 DIP Regular
         _fLabelL = T.Make(T.FamLatin, 12); _fLabelC = T.Make(T.FamCjk, 12);
@@ -152,8 +179,8 @@ public class PerfPage : Control
         _fSubL = T.Make(T.FamLatin, 12); _fSubC = T.Make(T.FamCjk, 12);
         // 轴标签 11 DIP Regular
         _fAxisL = T.Make(T.FamLatin, 11); _fAxisC = T.Make(T.FamCjk, 11);
-        // 网络页发送/接收大数值 20 DIP Regular（与大数值同一字重）
-        _fNetBigL = T.Make(T.FamLatin, 20f); _fNetBigC = T.Make(T.FamCjk, 20f);
+        // 网络页发送/接收大数值 20 DIP Semibold（与大数值同一字重）
+        _fNetBigL = T.Make(T.FamLatinSemi, 20f); _fNetBigC = T.Make(T.FamCjk, 20f, FontStyle.Bold);
     }
 
     private static Drift[] NewDrifts(int n) { var a = new Drift[n]; for (int i = 0; i < n; i++) a[i] = new Drift(); return a; }
@@ -208,19 +235,206 @@ public class PerfPage : Control
         }
     }
 
-    public void Select(int i)
+    public string CurrentDeviceKey
     {
-        Selected = Math.Max(0, Math.Min(i, Devices.Count - 1));
+        get
+        {
+            if (Selected < 0 || Selected >= Devices.Count) return "";
+            var d = Devices[Selected];
+            return d.Kind == "mem" ? "mem" : $"{d.Kind}:{d.Ref}";
+        }
+    }
+
+    public int CurrentCpuViewFlags
+    {
+        get
+        {
+            if (Selected < 0 || Selected >= Devices.Count || Devices[Selected].Kind != "cpu") return 0;
+            if (_cpuStates.Length == 0) return 0;
+            var st = CpuStateAt(Devices[Selected].Ref);
+            int f = 0;
+            if (st.Mode == CpuGraph.Logical) f |= 1;
+            if (st.SummaryView) f |= 2;
+            if (st.ShowKernel) f |= 4;
+            return f;
+        }
+    }
+
+    private int FindDeviceIndex(string? key)
+    {
+        key = (key ?? "").Trim();
+        if (key.Length == 0 || Devices.Count == 0) return -1;
+        if (key == "mem") return Devices.FindIndex(x => x.Kind == "mem");
+        int colon = key.IndexOf(':');
+        if (colon <= 0 || !int.TryParse(key[(colon + 1)..], out int r)) return -1;
+        string kind = key[..colon];
+        return Devices.FindIndex(x => x.Kind == kind && x.Ref == r);
+    }
+
+    public void RestoreView(string? deviceKey, int cpuFlags)
+    {
+        int idx = FindDeviceIndex(deviceKey);
+        if (idx >= 0) Selected = idx;
+        Selected = Math.Max(0, Math.Min(Selected, Math.Max(0, Devices.Count - 1)));
+        int cpuRef = -1;
+        if (idx >= 0 && Devices[idx].Kind == "cpu") cpuRef = Devices[idx].Ref;
+        else if (idx < 0 && Devices.Count > 0 && Devices[Selected].Kind == "cpu") cpuRef = Devices[Selected].Ref;
+        if (cpuRef >= 0 && _cpuStates.Length > 0)
+        {
+            int ci = Math.Clamp(cpuRef, 0, _cpuStates.Length - 1);
+            var st = _cpuStates[ci];
+            st.Mode = (cpuFlags & 1) != 0 ? CpuGraph.Logical : CpuGraph.Overall;
+            st.SummaryView = (cpuFlags & 2) != 0;
+            st.ShowKernel = (cpuFlags & 4) != 0;
+            _lastCpuView = ci;
+        }
         EnsureVisible(Selected);
         Invalidate();
     }
 
+    public void Select(int i)
+    {
+        Selected = Math.Max(0, Math.Min(i, Math.Max(0, Devices.Count - 1)));
+        EnsureVisible(Selected);
+        Invalidate();
+        ViewStateChanged?.Invoke();
+    }
+
     public void Reload()
     {
+        string key = CurrentDeviceKey;
         EnsureArrays();
         Proc = P.Processes; Threads = P.Threads; Handles = P.Handles;
         Build();
+        int idx = FindDeviceIndex(key);
+        if (idx >= 0) Selected = idx;
+        Selected = Math.Max(0, Math.Min(Selected, Math.Max(0, Devices.Count - 1)));
+        EnsureVisible(Selected);
         Invalidate();
+    }
+
+    // 一键切换场景负载：先把“当前实际生效的范围”（含进行中的过渡）记下来，再按新场景改写 Profile，
+    // 随后 12 个刷新周期内把范围插值过去，数值/曲线自然爬升或回落。
+    public void ApplyScenario(string key)
+    {
+        var from = CurrentRanges();
+        LoadScenarios.Apply(P, key);
+        var to = CaptureProfileRanges();
+        _rangeTransition = new RangeTransition { From = from, To = to, Step = 0 };
+        Invalidate();
+    }
+
+    private LoadRanges CaptureProfileRanges()
+    {
+        int nc = Math.Max(1, P.Cpus.Count), nd = Math.Max(1, P.Disks.Count), ng = Math.Max(1, P.Gpus.Count);
+        int nn = Math.Max(1, P.Nets.Count), ne = Math.Max(1, P.Extras.Count);
+        var r = new LoadRanges
+        {
+            CpuLo = new double[nc], CpuHi = new double[nc], GhzLo = new double[nc], GhzHi = new double[nc],
+            DiskLdLo = new double[nd], DiskLdHi = new double[nd], RespLo = new double[nd], RespHi = new double[nd],
+            ReadLo = new double[nd], ReadHi = new double[nd], WriteLo = new double[nd], WriteHi = new double[nd],
+            GpuLdLo = new double[ng], GpuLdHi = new double[ng], TempLo = new double[ng], TempHi = new double[ng],
+            DedLo = new double[ng], DedHi = new double[ng], SharedLo = new double[ng], SharedHi = new double[ng],
+            NetSLo = new double[nn], NetSHi = new double[nn], NetRLo = new double[nn], NetRHi = new double[nn],
+            ExtraLo = new double[ne], ExtraHi = new double[ne],
+            MemLo = P.MemUsedMin, MemHi = P.MemUsedMax,
+            PagedLo = P.PagedPoolMin, PagedHi = P.PagedPoolMax, NonPagedLo = P.NonPagedPoolMin, NonPagedHi = P.NonPagedPoolMax,
+            MemBaseUsed = P.Mem.UsedGb, MemCached = P.Mem.CachedGb, MemCompressed = P.Mem.CompressedGb,
+            MemCommitted = P.Mem.CommittedGb, MemCommitLimit = P.Mem.CommitLimitGb,
+            ProcLo = P.ProcMin ?? P.Processes, ProcHi = P.ProcMax ?? P.Processes,
+            ThreadsLo = P.ThreadsMin ?? P.Threads, ThreadsHi = P.ThreadsMax ?? P.Threads,
+            HandlesLo = P.HandlesMin ?? P.Handles, HandlesHi = P.HandlesMax ?? P.Handles
+        };
+        for (int i = 0; i < nc; i++)
+        {
+            var c = CpuAt(i);
+            r.CpuLo[i] = c.LoadLo; r.CpuHi[i] = c.LoadHi;
+            r.GhzLo[i] = c.GhzLo; r.GhzHi[i] = c.GhzHi;
+        }
+        for (int i = 0; i < nd; i++)
+        {
+            var d = P.Disks.Count > 0 ? P.Disks[Math.Min(i, P.Disks.Count - 1)] : new DiskSpec();
+            r.DiskLdLo[i] = d.LoadLo; r.DiskLdHi[i] = d.LoadHi;
+            r.RespLo[i] = d.RespLo; r.RespHi[i] = d.RespHi;
+            r.ReadLo[i] = d.ReadLo; r.ReadHi[i] = d.ReadHi;
+            r.WriteLo[i] = d.WriteLo; r.WriteHi[i] = d.WriteHi;
+        }
+        for (int i = 0; i < ng; i++)
+        {
+            var g = P.Gpus.Count > 0 ? P.Gpus[Math.Min(i, P.Gpus.Count - 1)] : new GpuSpec();
+            r.GpuLdLo[i] = g.LoadLo; r.GpuLdHi[i] = g.LoadHi;
+            r.TempLo[i] = g.TempLo; r.TempHi[i] = g.TempHi;
+            r.DedLo[i] = g.DedLo; r.DedHi[i] = g.DedHi;
+            r.SharedLo[i] = g.SharedLo; r.SharedHi[i] = g.SharedHi;
+        }
+        for (int i = 0; i < nn; i++)
+        {
+            var n = P.Nets.Count > 0 ? P.Nets[Math.Min(i, P.Nets.Count - 1)] : new NetSpec();
+            r.NetSLo[i] = n.SendLo; r.NetSHi[i] = n.SendHi;
+            r.NetRLo[i] = n.RecvLo; r.NetRHi[i] = n.RecvHi;
+        }
+        for (int i = 0; i < ne; i++)
+        {
+            var e = P.Extras.Count > 0 ? P.Extras[Math.Min(i, P.Extras.Count - 1)] : new ExtraSpec();
+            r.ExtraLo[i] = e.LoadLo; r.ExtraHi[i] = e.LoadHi;
+        }
+        return r;
+    }
+
+    private static double BL(double a, double b, double t) => a + (b - a) * t;
+    private static double[] BA(double[] a, double[] b, double t)
+    {
+        int n = Math.Min(a.Length, b.Length);
+        var r = new double[n];
+        for (int i = 0; i < n; i++) r[i] = a[i] + (b[i] - a[i]) * t;
+        return r;
+    }
+
+    private static LoadRanges BlendRanges(LoadRanges a, LoadRanges b, double t) => new()
+    {
+        CpuLo = BA(a.CpuLo, b.CpuLo, t), CpuHi = BA(a.CpuHi, b.CpuHi, t), GhzLo = BA(a.GhzLo, b.GhzLo, t), GhzHi = BA(a.GhzHi, b.GhzHi, t),
+        MemLo = BL(a.MemLo, b.MemLo, t), MemHi = BL(a.MemHi, b.MemHi, t),
+        PagedLo = BL(a.PagedLo, b.PagedLo, t), PagedHi = BL(a.PagedHi, b.PagedHi, t),
+        NonPagedLo = BL(a.NonPagedLo, b.NonPagedLo, t), NonPagedHi = BL(a.NonPagedHi, b.NonPagedHi, t),
+        MemBaseUsed = BL(a.MemBaseUsed, b.MemBaseUsed, t), MemCached = BL(a.MemCached, b.MemCached, t),
+        MemCompressed = BL(a.MemCompressed, b.MemCompressed, t), MemCommitted = BL(a.MemCommitted, b.MemCommitted, t),
+        MemCommitLimit = BL(a.MemCommitLimit, b.MemCommitLimit, t),
+        DiskLdLo = BA(a.DiskLdLo, b.DiskLdLo, t), DiskLdHi = BA(a.DiskLdHi, b.DiskLdHi, t),
+        RespLo = BA(a.RespLo, b.RespLo, t), RespHi = BA(a.RespHi, b.RespHi, t),
+        ReadLo = BA(a.ReadLo, b.ReadLo, t), ReadHi = BA(a.ReadHi, b.ReadHi, t),
+        WriteLo = BA(a.WriteLo, b.WriteLo, t), WriteHi = BA(a.WriteHi, b.WriteHi, t),
+        GpuLdLo = BA(a.GpuLdLo, b.GpuLdLo, t), GpuLdHi = BA(a.GpuLdHi, b.GpuLdHi, t),
+        TempLo = BA(a.TempLo, b.TempLo, t), TempHi = BA(a.TempHi, b.TempHi, t),
+        DedLo = BA(a.DedLo, b.DedLo, t), DedHi = BA(a.DedHi, b.DedHi, t),
+        SharedLo = BA(a.SharedLo, b.SharedLo, t), SharedHi = BA(a.SharedHi, b.SharedHi, t),
+        NetSLo = BA(a.NetSLo, b.NetSLo, t), NetSHi = BA(a.NetSHi, b.NetSHi, t),
+        NetRLo = BA(a.NetRLo, b.NetRLo, t), NetRHi = BA(a.NetRHi, b.NetRHi, t),
+        ExtraLo = BA(a.ExtraLo, b.ExtraLo, t), ExtraHi = BA(a.ExtraHi, b.ExtraHi, t),
+        ProcLo = BL(a.ProcLo, b.ProcLo, t), ProcHi = BL(a.ProcHi, b.ProcHi, t),
+        ThreadsLo = BL(a.ThreadsLo, b.ThreadsLo, t), ThreadsHi = BL(a.ThreadsHi, b.ThreadsHi, t),
+        HandlesLo = BL(a.HandlesLo, b.HandlesLo, t), HandlesHi = BL(a.HandlesHi, b.HandlesHi, t)
+    };
+
+    private bool RangeSizesMatch(LoadRanges r)
+    {
+        int nc = Math.Max(1, P.Cpus.Count), nd = Math.Max(1, P.Disks.Count), ng = Math.Max(1, P.Gpus.Count);
+        int nn = Math.Max(1, P.Nets.Count), ne = Math.Max(1, P.Extras.Count);
+        return r.CpuLo.Length == nc && r.DiskLdLo.Length == nd && r.GpuLdLo.Length == ng &&
+               r.NetSLo.Length == nn && r.ExtraLo.Length == ne;
+    }
+
+    private LoadRanges CurrentRanges()
+    {
+        var tr = _rangeTransition;
+        if (tr == null) return CaptureProfileRanges();
+        if (!RangeSizesMatch(tr.From) || !RangeSizesMatch(tr.To))
+        {
+            _rangeTransition = null;
+            return CaptureProfileRanges();
+        }
+        double raw = Math.Min(1.0, Math.Max(0.0, tr.Step / (double)ScenarioTicks));
+        double s = raw * raw * (3.0 - 2.0 * raw);
+        return BlendRanges(tr.From, tr.To, s);
     }
 
     // 窗口缩放 / 尺寸变化后重新计算滚动位置
@@ -325,6 +539,7 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
     private void Build()
     {
         P.NormalizeRanges();
+        _rangeTransition = null;
         EnsureArrays();
         Devices.Clear();
         for (int i = 0; i < P.Cpus.Count; i++)
@@ -494,49 +709,47 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
 
     public void Tick()
     {
+        if (_rangeTransition != null) _rangeTransition.Step++;
+        var R = CurrentRanges();
+        if (_rangeTransition != null && _rangeTransition.Step >= ScenarioTicks) _rangeTransition = null;
+
         for (int k = 0; k < CpuLoad.Length; k++)
         {
-            var cpu = CpuAt(k);
-            CpuLoad[k] = _dCpu[k].Next(rnd, cpu.LoadLo, cpu.LoadHi, 0, 100, 1.0);
-            CpuGhz[k] = Math.Round(_dGhz[k].Next(rnd, cpu.GhzLo, cpu.GhzHi, 0, 100, 0.8), 2);
+            CpuLoad[k] = _dCpu[k].Next(rnd, R.CpuLo[k], R.CpuHi[k], 0, 100, 1.0);
+            CpuGhz[k] = Math.Round(_dGhz[k].Next(rnd, R.GhzLo[k], R.GhzHi[k], 0, 100, 0.8), 2);
         }
-        MemUsed = Math.Round(_dMem.Next(rnd, P.MemUsedMin, P.MemUsedMax, 0, Math.Max(0.1, P.Mem.TotalGb), 0.55), 1);
+        MemUsed = Math.Round(_dMem.Next(rnd, R.MemLo, R.MemHi, 0, Math.Max(0.1, P.Mem.TotalGb), 0.55), 1);
         for (int i = 0; i < DiskLoad.Length; i++)
         {
-            var dk = P.Disks[Math.Min(i, P.Disks.Count - 1)];
-            DiskLoad[i] = Math.Round(_dDisk[i].Next(rnd, dk.LoadLo, dk.LoadHi, 0, 100, 1.3, 0.04, 0.12), 1);
-            DiskResp[i] = Math.Round(_dDiskResp[i].Next(rnd, dk.RespLo, dk.RespHi, 0, 10000, 1.4, 0.05, 0.15), 1);
-            DiskRead[i] = _dDiskRead[i].Next(rnd, dk.ReadLo, dk.ReadHi, 0, 1e9, 1.25, 0.035, 0.12);
-            DiskWrite[i] = _dDiskWrite[i].Next(rnd, dk.WriteLo, dk.WriteHi, 0, 1e9, 1.25, 0.035, 0.12);
+            DiskLoad[i] = Math.Round(_dDisk[i].Next(rnd, R.DiskLdLo[i], R.DiskLdHi[i], 0, 100, 1.3, 0.04, 0.12), 1);
+            DiskResp[i] = Math.Round(_dDiskResp[i].Next(rnd, R.RespLo[i], R.RespHi[i], 0, 10000, 1.4, 0.05, 0.15), 1);
+            DiskRead[i] = _dDiskRead[i].Next(rnd, R.ReadLo[i], R.ReadHi[i], 0, 1e9, 1.25, 0.035, 0.12);
+            DiskWrite[i] = _dDiskWrite[i].Next(rnd, R.WriteLo[i], R.WriteHi[i], 0, 1e9, 1.25, 0.035, 0.12);
         }
         for (int i = 0; i < GpuLoad.Length; i++)
         {
-            var g = P.Gpus[Math.Min(i, P.Gpus.Count - 1)];
-            GpuLoad[i] = Math.Round(_dGpu[i].Next(rnd, g.LoadLo, g.LoadHi, 0, 100, 1.1), 1);
-            GpuTemp[i] = (int)Math.Round(_dGpuTemp[i].Next(rnd, g.TempLo, g.TempHi, 0, 120, 0.5));
-            GpuDed[i] = Math.Round(_dGpuDed[i].Next(rnd, g.DedLo, g.DedHi, 0, 1e6, 0.6), 2);
-            GpuShared[i] = Math.Round(_dGpuShared[i].Next(rnd, g.SharedLo, g.SharedHi, 0, 1e6, 0.6), 2);
+            GpuLoad[i] = Math.Round(_dGpu[i].Next(rnd, R.GpuLdLo[i], R.GpuLdHi[i], 0, 100, 1.1), 1);
+            GpuTemp[i] = (int)Math.Round(_dGpuTemp[i].Next(rnd, R.TempLo[i], R.TempHi[i], 0, 120, 0.5));
+            GpuDed[i] = Math.Round(_dGpuDed[i].Next(rnd, R.DedLo[i], R.DedHi[i], 0, 1e6, 0.6), 2);
+            GpuShared[i] = Math.Round(_dGpuShared[i].Next(rnd, R.SharedLo[i], R.SharedHi[i], 0, 1e6, 0.6), 2);
         }
         for (int i = 0; i < ExtraLoad.Length; i++)
-        {
-            var e = i < P.Extras.Count ? P.Extras[i] : new ExtraSpec();
-            ExtraLoad[i] = Math.Round(_dExtra[i].Next(rnd, e.LoadLo, e.LoadHi, 0, 100, 1.1), 1);
-        }
+            ExtraLoad[i] = Math.Round(_dExtra[i].Next(rnd, R.ExtraLo[i], R.ExtraHi[i], 0, 100, 1.1), 1);
         for (int i = 0; i < NetSend.Length; i++)
         {
             var n = i < P.Nets.Count ? P.Nets[i] : new NetSpec();
             if (n.Active)
             {
-                NetSend[i] = Math.Round(_dNetS[i].Next(rnd, n.SendLo, n.SendHi, 0, 1e9, 1.4, 0.03, 0.10), 1);
-                NetRecv[i] = Math.Round(_dNetR[i].Next(rnd, n.RecvLo, n.RecvHi, 0, 1e9, 1.4, 0.03, 0.10), 1);
+                NetSend[i] = Math.Round(_dNetS[i].Next(rnd, R.NetSLo[i], R.NetSHi[i], 0, 1e9, 1.4, 0.03, 0.10), 1);
+                NetRecv[i] = Math.Round(_dNetR[i].Next(rnd, R.NetRLo[i], R.NetRHi[i], 0, 1e9, 1.4, 0.03, 0.10), 1);
             }
             else { NetSend[i] = 0; NetRecv[i] = 0; _dNetS[i].V = 0; _dNetR[i].V = 0; }
         }
-        Proc = Math.Round(_dProc.Next(rnd, P.ProcMin ?? P.Processes, P.ProcMax ?? P.Processes, 0, 1e9, 0.9));
-        Threads = Math.Round(_dThreads.Next(rnd, P.ThreadsMin ?? P.Threads, P.ThreadsMax ?? P.Threads, 0, 1e9, 0.9));
-        Handles = Math.Round(_dHandles.Next(rnd, P.HandlesMin ?? P.Handles, P.HandlesMax ?? P.Handles, 0, 1e9, 0.8));
-        PagedPool = Math.Round(_dPaged.Next(rnd, P.PagedPoolMin, P.PagedPoolMax, 0, 1e6, 0.55), 2);
-        NonPagedPool = Math.Round(_dNonPaged.Next(rnd, P.NonPagedPoolMin, P.NonPagedPoolMax, 0, 1e6, 0.55), 2);
+        Proc = Math.Round(_dProc.Next(rnd, R.ProcLo, R.ProcHi, 0, 1e9, 0.9));
+        Threads = Math.Round(_dThreads.Next(rnd, R.ThreadsLo, R.ThreadsHi, 0, 1e9, 0.9));
+        Handles = Math.Round(_dHandles.Next(rnd, R.HandlesLo, R.HandlesHi, 0, 1e9, 0.8));
+        PagedPool = Math.Round(_dPaged.Next(rnd, R.PagedLo, R.PagedHi, 0, 1e6, 0.55), 2);
+        NonPagedPool = Math.Round(_dNonPaged.Next(rnd, R.NonPagedLo, R.NonPagedHi, 0, 1e6, 0.55), 2);
         for (int k = 0; k < _cpuStates.Length; k++)
         {
             var st = _cpuStates[k];
@@ -689,7 +902,7 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
 
             // 缩略图
             int tx = x + T.P(11), ty = y + T.P(three ? 11f : 9.4f), tw = T.P(59.5f), th = T.P(three ? 48f : 40.5f);
-            g.FillRectangle(Brushes.White, new Rectangle(tx, ty, tw, th));
+            using (var tb = new SolidBrush(T.Card)) g.FillRectangle(tb, new Rectangle(tx, ty, tw, th));
             DrawMiniChart(g, d, new Rectangle(tx + 1, ty + 1, tw - 2, th - 2));
             using (var pen = new Pen(T.ThumbBorder, 1)) g.DrawRectangle(pen, new Rectangle(tx, ty, tw - 1, th - 1));
 
@@ -705,7 +918,7 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
                 string s1 = FitEllipsis(g, d.Sub1, textMax);
                 DrawText(g, s1, _fSubL, _fSubC, T.Sub, cx + T.P(2), y + T.P(T.HasCjk(d.Sub1) ? 28f : 26.5f));
             }
-            if (!string.IsNullOrEmpty(d.Sub2)) DrawText(g, d.Sub2, _fSubL, _fSubC, T.Sub, cx + T.P(2), y + T.P(T.HasCjk(d.Sub2) ? 45f : 43.5f));
+            if (!string.IsNullOrEmpty(d.Sub2)) DrawText(g, FitEllipsis(g, d.Sub2, textMax), _fSubL, _fSubC, T.Sub, cx + T.P(2), y + T.P(T.HasCjk(d.Sub2) ? 45f : 43.5f));
             g.Clip = clip;
         }
 
@@ -718,18 +931,20 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
             int thumb = Math.Max(T.P(30), (int)(track * (double)Height / contentPx));
             float maxScroll = Math.Max(0.01f, contentH - ViewHDip);
             int tyy = T.P(4) + (int)((track - thumb) * (_scroll / maxScroll));
-            using var brSb = new SolidBrush(Color.FromArgb(150, 150, 150));
+            using var brSb = new SolidBrush(T.ScrollThumb);
             g.FillRectangle(brSb, new Rectangle(x + w + T.P(2), tyy, T.P(2), thumb));
         }
     }
 
     private string FitEllipsis(Graphics g, string text, float maxW)
     {
-        if (MeasureRuns(g, text, _fSubL, _fSubC) <= maxW) return text;
+        // DrawRuns 绘制时带 1/6 em 左内边距，这里预留相同宽度，避免最后一个省略号被磁贴边界裁掉
+        float pad = T.P(4);
+        if (MeasureRuns(g, text, _fSubL, _fSubC) + pad <= maxW) return text;
         for (int n = text.Length - 1; n >= 1; n--)
         {
             string t = text.Substring(0, n).TrimEnd() + "...";
-            if (MeasureRuns(g, t, _fSubL, _fSubC) <= maxW) return t;
+            if (MeasureRuns(g, t, _fSubL, _fSubC) + pad <= maxW) return t;
         }
         return "...";
     }
@@ -741,7 +956,7 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
         float step = r.Width / (float)(d.Series.Count - 1);
         for (int i = 0; i < d.Series.Count; i++)
             pts[i] = new PointF(r.X + i * step, r.Bottom - 1 - d.Series[i] * (r.Height - 2));
-        using (var br = new SolidBrush(Color.FromArgb(200, d.Fill)))
+        using (var br = new SolidBrush(Color.FromArgb(200, T.ChartFill(d.Fill))))
         {
             var poly = new PointF[pts.Length + 2];
             Array.Copy(pts, poly, pts.Length);
@@ -749,7 +964,7 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
             poly[^1] = new PointF(r.X, r.Bottom - 1);
             g.FillPolygon(br, poly);
         }
-        using var pen = new Pen(d.Line, 1.2f);
+        using var pen = new Pen(T.ChartLine(d.Line), 1.2f);
         g.DrawLines(pen, pts);
         if (d.Kind == "net" && d.Series2.Count >= 2)
         {
@@ -757,7 +972,7 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
             float st2 = r.Width / (float)(d.Series2.Count - 1);
             for (int i = 0; i < d.Series2.Count; i++)
                 p2[i] = new PointF(r.X + i * st2, r.Bottom - 1 - d.Series2[i] * (r.Height - 2));
-            using var pen2 = new Pen(d.Line, 1.0f) { DashStyle = DashStyle.Dash };
+            using var pen2 = new Pen(T.ChartLine(d.Line), 1.0f) { DashStyle = DashStyle.Dash };
             g.DrawLines(pen2, p2);
         }
     }
@@ -815,7 +1030,7 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
 
     private void DrawChart(Graphics g, Device d, Rectangle r)
     {
-        g.FillRectangle(Brushes.White, r);
+        g.FillRectangle(new SolidBrush(T.Card), r);
         using (var pen = new Pen(T.Grid, 1))
         {
             for (int i = 1; i < 19; i++)
@@ -835,7 +1050,7 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
         for (int i = 0; i < d.Series.Count; i++)
             pts[i] = new PointF(r.X + 1 + i * step, r.Bottom - 1 - d.Series[i] * (r.Height - 2));
 
-        using (var br = new SolidBrush(d.Fill))
+        using (var br = new SolidBrush(T.ChartFill(d.Fill)))
         {
             var poly = new PointF[pts.Length + 2];
             Array.Copy(pts, poly, pts.Length);
@@ -843,7 +1058,7 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
             poly[^1] = new PointF(r.X + 1, r.Bottom - 1);
             g.FillPolygon(br, poly);
         }
-        using (var pen = new Pen(d.Line, 1.6f)) g.DrawLines(pen, pts);
+        using (var pen = new Pen(T.ChartLine(d.Line), 1.6f)) g.DrawLines(pen, pts);
         using (var pen = new Pen(T.ThumbBorder, 1)) g.DrawRectangle(pen, new Rectangle(r.X, r.Y, r.Width - 1, r.Height - 1));
     }
 
@@ -865,8 +1080,8 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
         Array.Copy(pts, poly, pts.Length);
         poly[^2] = new PointF(r.Right - 1, r.Bottom - 1);
         poly[^1] = new PointF(r.X + 1, r.Bottom - 1);
-        using (var br = new SolidBrush(Color.FromArgb(120, 70, 70, 70))) g.FillPolygon(br, poly);
-        using (var pen = new Pen(Color.FromArgb(70, 70, 70), 1.2f)) g.DrawLines(pen, pts);
+        using (var br = new SolidBrush(T.Dark ? Color.FromArgb(90, 220, 220, 220) : Color.FromArgb(120, 70, 70, 70))) g.FillPolygon(br, poly);
+        using (var pen = new Pen(T.Dark ? Color.FromArgb(210, 210, 210) : Color.FromArgb(70, 70, 70), 1.2f)) g.DrawLines(pen, pts);
     }
 
     private void DrawKernelOverlay(Graphics g, Rectangle r, IList<float> series)
@@ -893,7 +1108,7 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
 
     private void DrawCellFrame(Graphics g, Rectangle r, bool grid = true)
     {
-        g.FillRectangle(Brushes.White, r);
+        g.FillRectangle(new SolidBrush(T.Card), r);
         if (!grid) return;
         using (var pen = new Pen(T.Grid, 1))
         {
@@ -990,7 +1205,7 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
                 Array.Copy(kp, poly, kp.Length);
                 poly[^2] = new PointF(r.Right - 1, r.Bottom - 1);
                 poly[^1] = new PointF(r.X + 1, r.Bottom - 1);
-                using var br = new SolidBrush(Color.FromArgb(55, 70, 70, 70));
+                using var br = new SolidBrush(T.Dark ? Color.FromArgb(75, 190, 190, 190) : Color.FromArgb(55, 70, 70, 70));
                 g.FillPolygon(br, poly);
             }
             g.Clip = old;
@@ -1047,8 +1262,8 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
     {
         DrawText(g, "内存组合", _fCapL, _fCapC, T.Sub, dx - T.P(2), T.P(436));
         int y = T.P(453.6f), h = T.P(51.2f), x = dx, w = right - dx;
-        var blue = Color.FromArgb(9, 91, 222);
-        var fill = Color.FromArgb(201, 225, 255);
+        var blue = T.ChartLine(Color.FromArgb(9, 91, 222));
+        var fill = T.ChartFill(Color.FromArgb(201, 225, 255));
         double tot = Math.Max(0.1, P.Mem.TotalGb);
         double usedFrac = Clamp(MemUsed / tot, 0, 1);
         int innerL = x + 1, innerR = x + w - 6;          // 右侧 5px 双线留白
@@ -1068,21 +1283,41 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
         g.DrawLine(pen, innerR + 1, y + 1, innerR + 1, y + h - 2);
     }
 
+    // 内存详情栏使用过渡中的基准/缓存/压缩/提交值，避免切换场景瞬间出现缓存大于总容量之类的跳变
+    private void GetMemView(out double baseUsed, out double cached, out double compressed, out double committed, out double commitLimit)
+    {
+        var tr = _rangeTransition;
+        if (tr != null)
+        {
+            double raw = Math.Min(1.0, Math.Max(0.0, tr.Step / (double)ScenarioTicks));
+            double s = raw * raw * (3.0 - 2.0 * raw);
+            baseUsed = BL(tr.From.MemBaseUsed, tr.To.MemBaseUsed, s);
+            cached = BL(tr.From.MemCached, tr.To.MemCached, s);
+            compressed = BL(tr.From.MemCompressed, tr.To.MemCompressed, s);
+            committed = BL(tr.From.MemCommitted, tr.To.MemCommitted, s);
+            commitLimit = BL(tr.From.MemCommitLimit, tr.To.MemCommitLimit, s);
+            return;
+        }
+        baseUsed = P.Mem.UsedGb; cached = P.Mem.CachedGb; compressed = P.Mem.CompressedGb;
+        committed = P.Mem.CommittedGb; commitLimit = P.Mem.CommitLimitGb;
+    }
+
     private void DrawMemInfo(Graphics g, Device d, int rightLimit)
     {
         int c1 = T.P(235);
         int gap = T.P(18), pad = T.P(4);
         int l1 = 534, v1 = 552, l2 = 583, v2 = 601, l3 = 632, v3 = 650;
-        double baseUsed = Math.Max(0.1, P.Mem.UsedGb);
+        GetMemView(out double baseUsed, out double cachedBase, out double compressedBase, out double committedBase, out double commitLimitBase);
+        baseUsed = Math.Max(0.1, baseUsed);
         double factor = MemUsed / baseUsed;
-        double compressed = Math.Max(0, P.Mem.CompressedGb * factor);
+        double compressed = Math.Max(0, compressedBase * factor);
         double avail = Math.Max(0, P.Mem.TotalGb - MemUsed - 0.1);
-        double cached = Math.Max(0, P.Mem.CachedGb * factor);
-        double commit = P.Mem.CommittedGb * factor;
+        double cached = Math.Max(0, cachedBase * factor);
+        double commit = committedBase * factor;
 
         string usedText = $"{MemUsed:0.0} GB ({compressed:0.0} GB)";
         string availText = $"{avail:0.0} GB";
-        string commitText = $"{commit:0.0}/{P.Mem.CommitLimitGb:0.0} GB";
+        string commitText = $"{commit:0.0}/{commitLimitBase:0.0} GB";
         string cachedText = $"{cached:0.0} GB";
         string pagedText = PoolText(PagedPool);
         string nonPagedText = PoolText(NonPagedPool);
@@ -1136,14 +1371,14 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
         // 极端数值仍超出右边界时，仅缩小大数值字号（标签和右栏保持真机字号）
         if (xRight + rightBlockW > rightLimit - T.P(4f))
         {
-            tmpL = T.Make(T.FamLatin, 18f); tmpC = T.Make(T.FamCjk, 18f);
+            tmpL = T.Make(T.FamLatinSemi, 18f); tmpC = T.Make(T.FamCjk, 18f, FontStyle.Bold);
             bigL = tmpL; bigC = tmpC;
             MeasureLayout();
         }
         if (xRight + rightBlockW > rightLimit - T.P(4f))
         {
             tmpL?.Dispose(); tmpC?.Dispose();
-            tmpL = T.Make(T.FamLatin, 15f); tmpC = T.Make(T.FamCjk, 15f);
+            tmpL = T.Make(T.FamLatinSemi, 15f); tmpC = T.Make(T.FamCjk, 15f, FontStyle.Bold);
             bigL = tmpL; bigC = tmpC;
             MeasureLayout();
         }
@@ -1250,7 +1485,7 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
 
     private void DrawDiskRateChart(Graphics g, Device d, Rectangle r, double peakFrac, double peakKbps)
     {
-        g.FillRectangle(Brushes.White, r);
+        g.FillRectangle(new SolidBrush(T.Card), r);
         using (var pen = new Pen(T.Grid, 1))
         {
             for (int i = 1; i < 19; i++)
@@ -1265,14 +1500,14 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
             }
         }
 
-        DrawDiskSeries(g, d.Series2, r, d.Line, 1.3f, DashStyle.Solid);
-        DrawDiskSeries(g, d.Series3, r, d.Line, 1.1f, DashStyle.Dash);
+        DrawDiskSeries(g, d.Series2, r, T.ChartLine(d.Line), 1.3f, DashStyle.Solid);
+        DrawDiskSeries(g, d.Series3, r, T.ChartLine(d.Line), 1.1f, DashStyle.Dash);
 
         if (peakKbps > 0)
         {
             float frac = (float)Clamp(peakFrac, 0.05, 0.95);
             int py = r.Bottom - 1 - (int)Math.Round(frac * (r.Height - 2));
-            using (var pen = new Pen(d.Line, 1.1f)) g.DrawLine(pen, r.X + 1, py, r.Right - 1, py);
+            using (var pen = new Pen(T.ChartLine(d.Line), 1.1f)) g.DrawLine(pen, r.X + 1, py, r.Right - 1, py);
             string txt = SpeedText(peakKbps);
             int ty = py - T.P(15);
             if (ty < r.Y + T.P(2)) ty = py + T.P(2);
@@ -1336,9 +1571,9 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
         DrawText(g, $"{load:0}%", _fBigL, _fBigC, T.Text, c1, T.P(601));
         DrawText(g, RespText(resp), _fBigL, _fBigC, T.Text, c2, T.P(601));
 
-        using (var br = new SolidBrush(d.Line))
+        using (var br = new SolidBrush(T.ChartLine(d.Line)))
             g.FillRectangle(br, new Rectangle(barRead, T.P(629), Math.Max(2, T.P(1.6f)), T.P(52)));
-        using (var pen = new Pen(d.Line, T.Q(1.6f)) { DashStyle = DashStyle.Dash, DashCap = DashCap.Round })
+        using (var pen = new Pen(T.ChartLine(d.Line), T.Q(1.6f)) { DashStyle = DashStyle.Dash, DashCap = DashCap.Round })
             g.DrawLine(pen, barWrite + T.P(0.8f), T.P(630), barWrite + T.P(0.8f), T.P(680));
         DrawText(g, "读取速度", _fLabelL, _fLabelC, T.Sub, r2c1, T.P(632));
         DrawText(g, "写入速度", _fLabelL, _fLabelC, T.Sub, r2c2, T.P(632));
@@ -1360,7 +1595,7 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
     // 网络吞吐量图：接收实线+粉色填充，发送虚线；右侧为窗口峰值线标注
     private void DrawNetChart(Graphics g, Device d, Rectangle r, NetSpec n)
     {
-        g.FillRectangle(Brushes.White, r);
+        g.FillRectangle(new SolidBrush(T.Card), r);
         using (var pen = new Pen(T.Grid, 1))
         {
             for (int i = 1; i < 19; i++)
@@ -1381,7 +1616,7 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
             float step = (r.Width - 2) / (float)(d.Series.Count - 1);
             for (int i = 0; i < d.Series.Count; i++)
                 pts[i] = new PointF(r.X + 1 + i * step, r.Bottom - 1 - d.Series[i] * (r.Height - 2));
-            using (var br = new SolidBrush(d.Fill))
+            using (var br = new SolidBrush(T.ChartFill(d.Fill)))
             {
                 var poly = new PointF[pts.Length + 2];
                 Array.Copy(pts, poly, pts.Length);
@@ -1389,13 +1624,13 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
                 poly[^1] = new PointF(r.X + 1, r.Bottom - 1);
                 g.FillPolygon(br, poly);
             }
-            using (var pen = new Pen(d.Line, 1.5f)) g.DrawLines(pen, pts);
+            using (var pen = new Pen(T.ChartLine(d.Line), 1.5f)) g.DrawLines(pen, pts);
             if (d.Series2.Count >= 2)
             {
                 var p2 = new PointF[d.Series2.Count];
                 for (int i = 0; i < d.Series2.Count; i++)
                     p2[i] = new PointF(r.X + 1 + i * step, r.Bottom - 1 - d.Series2[i] * (r.Height - 2));
-                using var pen2 = new Pen(d.Line, 1.2f) { DashStyle = DashStyle.Dash };
+                using var pen2 = new Pen(T.ChartLine(d.Line), 1.2f) { DashStyle = DashStyle.Dash };
                 g.DrawLines(pen2, p2);
             }
         }
@@ -1405,7 +1640,7 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
         {
             float frac = (float)Clamp(n.PeakMbps / n.MaxMbps, 0.02, 0.98);
             int py = r.Bottom - 1 - (int)Math.Round(frac * (r.Height - 2));
-            using (var pen = new Pen(d.Line, 1.1f)) g.DrawLine(pen, r.X + 1, py, r.Right - 1, py);
+            using (var pen = new Pen(T.ChartLine(d.Line), 1.1f)) g.DrawLine(pen, r.X + 1, py, r.Right - 1, py);
             string txt = $"{n.PeakMbps:0.0} Mbps";
             using var sf = new StringFormat(StringFormat.GenericTypographic);
             var f = _fCapL;
@@ -1453,34 +1688,65 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
         for (int i = 0; i < 60; i++) shSeries.Add((float)Clamp(sharedUsed / sharedTot + (i % 5 == 0 ? 0.003 : 0), 0, 1));
         DrawMemGpuChart(g, shRect, shSeries, d);
 
-        // 信息三列
-        int x1 = T.P(235), x2 = T.P(370);
+        // 信息三列（与真机 1700×994 截图坐标一致：235 / 348 / 450 DIP；服务器大显存/大共享内存自动缩字防重叠）
+        int x1 = T.P(235), x2 = T.P(348);
+        int rx = T.P(450);
+        int maxW1 = Math.Max(T.P(60), x2 - x1 - T.P(10));
+        int maxW2 = Math.Max(T.P(60), rx - x2 - T.P(10));
         DrawText(g, "利用率", _fLabelL, _fLabelC, T.Sub, x1, T.P(534));
         DrawText(g, $"{load:0}%", _fBigL, _fBigC, T.Text, x1, T.P(552));
         DrawText(g, "专用 GPU 内存", _fLabelL, _fLabelC, T.Sub, x2, T.P(534));
-        DrawText(g, $"{dedUsed:0.0}/{memTot:0.0} GB", _fBigL, _fBigC, T.Text, x2, T.P(552));
+        DrawBigFit(g, $"{dedUsed:0.0}/{memTot:0.0} GB", x2, T.P(552), maxW2);
 
         DrawText(g, "GPU 内存", _fLabelL, _fLabelC, T.Sub, x1, T.P(583));
-        DrawText(g, $"{dedUsed + sharedUsed:0.0}/{memTot + sharedTot:0.0} GB", _fBigL, _fBigC, T.Text, x1, T.P(601));
+        DrawBigFit(g, $"{dedUsed + sharedUsed:0.0}/{memTot + sharedTot:0.0} GB", x1, T.P(601), maxW1);
         DrawText(g, "共享 GPU 内存", _fLabelL, _fLabelC, T.Sub, x2, T.P(583));
-        DrawText(g, $"{sharedUsed:0.0}/{sharedTot:0.0} GB", _fBigL, _fBigC, T.Text, x2, T.P(601));
+        DrawBigFit(g, $"{sharedUsed:0.0}/{sharedTot:0.0} GB", x2, T.P(601), maxW2);
 
         int temp = GpuTemp[Math.Min(d.Ref, GpuTemp.Length - 1)];
         DrawText(g, "温度", _fLabelL, _fLabelC, T.Sub, x2, T.P(632));
-        DrawText(g, $"{temp} °C", _fBigL, _fBigC, T.Text, x2, T.P(650));
+        DrawBigFit(g, $"{temp} °C", x2, T.P(650), maxW2);
 
-        RightRow(g, 534, "驱动程序版本:", gpu.Driver, 494, 616);
-        RightRow(g, 553, "驱动程序日期:", gpu.DriverDate, 494, 616);
-        RightRow(g, 572, "DirectX 版本:", gpu.DxVersion, 494, 616);
-        RightRow(g, 591, "物理位置:", gpu.Location, 494, 616);
-        RightRow(g, 610, "为硬件保留的内存:", gpu.HardwareReserved, 494, 616);
+        RightRow(g, 534, "驱动程序版本:", gpu.Driver, 450, 551);
+        RightRow(g, 553, "驱动程序日期:", gpu.DriverDate, 450, 551);
+        RightRow(g, 572, "DirectX 版本:", gpu.DxVersion, 450, 551);
+        RightRow(g, 591, "物理位置:", gpu.Location, 450, 551);
+        RightRow(g, 610, "为硬件保留的内存:", gpu.HardwareReserved, 450, 551);
+    }
+
+    private (Font l, Font c) BigFitFonts(float dip)
+    {
+        int key = (int)Math.Round(dip * 2f);
+        if (_bigFitFonts.TryGetValue(key, out var pair)) return pair;
+        var l = T.Make(T.FamLatinSemi, dip);
+        var c = T.Make(T.FamCjk, dip, FontStyle.Bold);
+        _bigFitFonts[key] = (l, c);
+        return (l, c);
+    }
+
+    private void DrawBigFit(Graphics g, string text, int x, int y, int maxWidthPx)
+    {
+        float measured = MeasureRuns(g, text, _fBigL, _fBigC);
+        if (measured + T.P(4) <= maxWidthPx)
+        {
+            DrawText(g, text, _fBigL, _fBigC, T.Text, x, y);
+            return;
+        }
+        float dip = Math.Max(12f, (float)Math.Floor(21.5f * maxWidthPx / measured * 2f) / 2f);
+        var (fl, fc) = BigFitFonts(dip);
+        while (dip > 12f && MeasureRuns(g, text, fl, fc) + T.P(4) > maxWidthPx)
+        {
+            dip -= 0.5f;
+            (fl, fc) = BigFitFonts(dip);
+        }
+        DrawText(g, text, fl, fc, T.Text, x, y);
     }
 
     private void DrawEngineChart(Graphics g, Rectangle r, List<float> series, string title, string pct, Device d, int headerY)
     {
         // 标题行：下拉箭头 + 名称 + 右侧百分比
         int cx = r.X, cy = headerY + T.P(4);
-        using (var pen = new Pen(Color.FromArgb(110, 110, 110), T.Q(1.1f)))
+        using (var pen = new Pen(T.Dark ? Color.FromArgb(150, 210, 210, 210) : Color.FromArgb(110, 110, 110), T.Q(1.1f)))
         {
             float s = T.Q(4.2f);
             g.DrawLines(pen, new[] { new PointF(cx, cy), new PointF(cx + s, cy + s), new PointF(cx + 2 * s, cy) });
@@ -1494,7 +1760,7 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
         if (any && series.Count >= 2)
         {
             var pts = SeriesPoints(series, r);
-            using (var br = new SolidBrush(d.Fill))
+            using (var br = new SolidBrush(T.ChartFill(d.Fill)))
             {
                 var poly = new PointF[pts.Length + 2];
                 Array.Copy(pts, poly, pts.Length);
@@ -1502,7 +1768,7 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
                 poly[^1] = new PointF(r.X + 1, r.Bottom - 1);
                 g.FillPolygon(br, poly);
             }
-            using (var pen = new Pen(d.Line, 1.3f)) g.DrawLines(pen, pts);
+            using (var pen = new Pen(T.ChartLine(d.Line), 1.3f)) g.DrawLines(pen, pts);
         }
         using (var pen = new Pen(T.ThumbBorder, 1)) g.DrawRectangle(pen, new Rectangle(r.X, r.Y, r.Width - 1, r.Height - 1));
     }
@@ -1513,7 +1779,7 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
         if (series.Count >= 2)
         {
             var pts = SeriesPoints(series, r);
-            using (var br = new SolidBrush(d.Fill))
+            using (var br = new SolidBrush(T.ChartFill(d.Fill)))
             {
                 var poly = new PointF[pts.Length + 2];
                 Array.Copy(pts, poly, pts.Length);
@@ -1521,7 +1787,7 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
                 poly[^1] = new PointF(r.X + 1, r.Bottom - 1);
                 g.FillPolygon(br, poly);
             }
-            using (var pen = new Pen(d.Line, 1.3f)) g.DrawLines(pen, pts);
+            using (var pen = new Pen(T.ChartLine(d.Line), 1.3f)) g.DrawLines(pen, pts);
         }
         using (var pen = new Pen(T.ThumbBorder, 1)) g.DrawRectangle(pen, new Rectangle(r.X, r.Y, r.Width - 1, r.Height - 1));
     }
@@ -1548,7 +1814,7 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
         bool live = n.Active;
         int ni = Math.Clamp(d.Ref, 0, NetSend.Length - 1);
         double send = live ? NetSend[ni] : 0, recv = live ? NetRecv[ni] : 0;
-        var line = Color.FromArgb(191, 23, 79);
+        var line = T.ChartLine(Color.FromArgb(191, 23, 79));
 
         // 发送：虚线竖条
         using (var pen = new Pen(line, T.Q(1.7f)) { DashStyle = DashStyle.Dot, DashCap = DashCap.Round })
@@ -1634,9 +1900,34 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
         Relayout();
     }
 
+    private int EdgeAt(MouseEventArgs e)
+    {
+        if (Host == null || !Host.IsHandleCreated) return 0;
+        try { return Host.HitTestEdge(Host.PointToClient(PointToScreen(e.Location))); }
+        catch { return 0; }
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        int edge = EdgeAt(e);
+        Cursor = edge == 0 || Host == null ? Cursors.Default : Host.CursorForEdge(edge);
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        if (!Capture) Cursor = Cursors.Default;
+    }
+
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
+        if (e.Button == MouseButtons.Left)
+        {
+            int edge = EdgeAt(e);
+            if (edge != 0) { Host!.BeginManualResize(edge); return; }
+        }
         int listRight = T.P(ListX + TileW);
         if (e.X >= T.P(2) && e.X < listRight && e.Y >= T.P(TileTop) && e.Y < Height)
         {
@@ -1646,7 +1937,7 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
                 float h = TileHDip(i);
                 if (e.Y >= T.P(yDip) && e.Y < T.P(yDip + h))
                 {
-                    if (Selected != i) { Selected = i; Invalidate(); }
+                    if (Selected != i) Select(i);
                     break;
                 }
                 yDip += h;
@@ -1678,6 +1969,7 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
         st.SummaryView = summary;
         st.ShowKernel = kernel;
         Invalidate();
+        ViewStateChanged?.Invoke();
     }
 
     public void OpenChartMenuAt(Point clientPt) => ShowChartMenu(PointToScreen(clientPt));
@@ -1703,12 +1995,12 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
         change.Sub.Add(new ChartMenuItem
         {
             Text = "总体利用率(O)", HotKey = 'O', Radio = true, Checked = cpuSt?.Mode == CpuGraph.Overall,
-            OnClick = () => { if (cpuSt != null) cpuSt.Mode = CpuGraph.Overall; Invalidate(); }
+            OnClick = () => { if (cpuSt != null) { cpuSt.Mode = CpuGraph.Overall; Invalidate(); ViewStateChanged?.Invoke(); } }
         });
         change.Sub.Add(new ChartMenuItem
         {
             Text = "逻辑处理器(L)", HotKey = 'L', Radio = true, Checked = cpuSt?.Mode == CpuGraph.Logical,
-            OnClick = () => { if (cpuSt != null) cpuSt.Mode = CpuGraph.Logical; Invalidate(); }
+            OnClick = () => { if (cpuSt != null) { cpuSt.Mode = CpuGraph.Logical; Invalidate(); ViewStateChanged?.Invoke(); } }
         });
         change.Sub.Add(new ChartMenuItem { Text = "NUMA 节点(N)", HotKey = 'N', Radio = true, Enabled = false });
         items.Add(change);
@@ -1718,7 +2010,7 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
         items.Add(new ChartMenuItem
         {
             Text = "显示内核时间(K)", HotKey = 'K', Enabled = isCpu, Checked = isCpu && cpuSt!.ShowKernel,
-            OnClick = () => { if (cpuSt != null) cpuSt.ShowKernel = !cpuSt.ShowKernel; Invalidate(); }
+            OnClick = () => { if (cpuSt != null) { cpuSt.ShowKernel = !cpuSt.ShowKernel; Invalidate(); ViewStateChanged?.Invoke(); } }
         });
         // 图形摘要视图(W)
         items.Add(new ChartMenuItem
@@ -1730,6 +2022,7 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
                 if (cpuSt.Mode != CpuGraph.Logical) { cpuSt.Mode = CpuGraph.Logical; cpuSt.SummaryView = true; }
                 else cpuSt.SummaryView = !cpuSt.SummaryView;
                 Invalidate();
+                ViewStateChanged?.Invoke();
             }
         });
         items.Add(ChartMenuItem.Sep());

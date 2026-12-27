@@ -34,6 +34,9 @@ internal sealed class ChartPopupMenu : Form
     private readonly List<Rectangle> _rects = new();
     private Font _font = null!, _fontShort = null!, _fontIcon = null!;
     private int _itemH, _pad, _iconW, _arrowW, _minW, _txtX;
+    private bool _closing;
+    private bool _fontsDisposed;
+    private const TextFormatFlags TextFlags = TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix;
 
     internal static readonly List<ChartPopupMenu> Open = new();
     private static MenuClickFilter? _filter;
@@ -53,7 +56,7 @@ internal sealed class ChartPopupMenu : Form
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
-        BackColor = Color.White;
+        BackColor = T.MenuBg;
         DoubleBuffered = true;
         KeyPreview = true;
         AutoScaleMode = AutoScaleMode.None;
@@ -61,7 +64,11 @@ internal sealed class ChartPopupMenu : Form
         _font = T.Make(T.FamCjk, 14);
         _fontShort = T.Make(T.FamCjk, 14);
         _fontIcon = T.Make("Segoe Fluent Icons", 11);
-        if (_fontIcon.Name != "Segoe Fluent Icons") _fontIcon = T.Make("Segoe MDL2 Assets", 11);
+        if (_fontIcon.Name != "Segoe Fluent Icons")
+        {
+            _fontIcon.Dispose();
+            _fontIcon = T.Make("Segoe MDL2 Assets", 11);
+        }
 
         _pad = T.P(4);
         _itemH = T.P(32);
@@ -71,8 +78,6 @@ internal sealed class ChartPopupMenu : Form
         _txtX = _pad + _iconW;
 
         using var g = Graphics.FromHwnd(IntPtr.Zero);
-        g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
-        var sf = StringFormat.GenericTypographic;
         int w = _minW, y = _pad;
         foreach (var it in _items)
         {
@@ -85,10 +90,10 @@ internal sealed class ChartPopupMenu : Form
             var r = new Rectangle(0, y, 1, _itemH);
             _rects.Add(r);
             y += _itemH;
-            int need = _txtX + (int)Math.Ceiling(g.MeasureString(it.Text, _font, int.MaxValue, sf).Width);
+            int need = _txtX + TextRenderer.MeasureText(g, it.Text, _font, new Size(2048, 2048), TextFlags).Width;
             int right = _pad + _arrowW + T.P(14);
             if (it.Sub != null) need += T.P(10) + _arrowW;
-            else if (it.Shortcut.Length > 0) need += T.P(24) + (int)Math.Ceiling(g.MeasureString(it.Shortcut, _fontShort, int.MaxValue, sf).Width) + T.P(12);
+            else if (it.Shortcut.Length > 0) need += T.P(24) + TextRenderer.MeasureText(g, it.Shortcut, _fontShort, new Size(2048, 2048), TextFlags).Width + T.P(12);
             w = Math.Max(w, need + right);
         }
         int h = y + _pad;
@@ -109,21 +114,33 @@ internal sealed class ChartPopupMenu : Form
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
+        _closing = true;
         Open.Remove(this);
         _child = null;
-        _font.Dispose(); _fontShort.Dispose(); _fontIcon.Dispose();
         base.OnFormClosed(e);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        _closing = true;
+        base.Dispose(disposing);
+        if (disposing && !_fontsDisposed)
+        {
+            _fontsDisposed = true;
+            _font.Dispose(); _fontShort.Dispose(); _fontIcon.Dispose();
+        }
     }
 
     protected override void OnPaint(PaintEventArgs e)
     {
+        if (_closing || _fontsDisposed || IsDisposed) return;
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
-        g.Clear(Color.White);
+        g.Clear(T.MenuBg);
         // 1px 外边框（圆角）
         using (var path = RoundPath(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), T.Q(8)))
-        using (var pen = new Pen(Color.FromArgb(215, 215, 215), 1f))
+        using (var pen = new Pen(T.MenuBorder, 1f))
             g.DrawPath(pen, path);
 
         for (int i = 0; i < _items.Count; i++)
@@ -132,7 +149,7 @@ internal sealed class ChartPopupMenu : Form
             var r = _rects[i];
             if (it.Separator)
             {
-                using var sep = new Pen(Color.FromArgb(235, 235, 235), 1f);
+                using var sep = new Pen(T.MenuSep, 1f);
                 g.DrawLine(sep, r.X + T.P(4), r.Y + r.Height / 2, r.Right - T.P(4), r.Y + r.Height / 2);
                 continue;
             }
@@ -140,10 +157,10 @@ internal sealed class ChartPopupMenu : Form
             if (hot)
             {
                 using var bp = RoundPath(new RectangleF(r.X, r.Y + 1, r.Width, r.Height - 2), T.Q(4));
-                using var br = new SolidBrush(Color.FromArgb(240, 240, 240));
+                using var br = new SolidBrush(T.MenuHover);
                 g.FillPath(br, bp);
             }
-            var fg = it.Enabled ? T.Text : Color.FromArgb(165, 165, 165);
+            var fg = it.Enabled ? T.Text : T.MenuDisabled;
             // 选中标记：单选圆点 / 复选 ✓
             int cy = r.Y + r.Height / 2;
             if (it.Checked)
@@ -157,35 +174,27 @@ internal sealed class ChartPopupMenu : Form
                 }
                 else
                 {
-                    using var br = new SolidBrush(fg);
-                    using var sfIcon = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-                    var ir = new RectangleF(r.X + _pad, r.Y, _iconW - T.P(4), r.Height);
-                    g.DrawString("\uE73E", _fontIcon, br, ir, sfIcon);
+                    var ir = new Rectangle(r.X + _pad, r.Y, _iconW - T.P(4), r.Height);
+                    TextRenderer.DrawText(g, "\uE73E", _fontIcon, ir, fg,
+                        TextFlags | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
                 }
             }
-            // 文本
-            using (var br = new SolidBrush(fg))
-            using (var sf = new StringFormat(StringFormat.GenericTypographic) { LineAlignment = StringAlignment.Center })
-            {
-                sf.FormatFlags |= StringFormatFlags.NoWrap;
-                float ty = r.Y + (r.Height - _font.GetHeight(g)) / 2f - T.Q(0.6f);
-                g.DrawString(it.Text, _font, br, r.X + _txtX, ty, sf);
-            }
+            // 文本：用 GDI 在整行矩形内垂直居中，避免 GDI+ 点坐标 + LineAlignment 在 125%/150% 缩放下偏移
+            int textRight = r.Right - (it.Sub != null ? _arrowW + T.P(6) : it.Shortcut.Length > 0 ? _arrowW + T.P(6) : T.P(8));
+            var tr = new Rectangle(r.X + _txtX, r.Y, Math.Max(0, textRight - (r.X + _txtX)), r.Height);
+            TextRenderer.DrawText(g, it.Text, _font, tr, fg, TextFlags | TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
             // 子菜单箭头 / 快捷键
             if (it.Sub != null)
             {
-                using var br = new SolidBrush(it.Enabled ? T.Text : fg);
-                using var sfIcon = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-                var ar = new RectangleF(r.Right - _arrowW, r.Y, _arrowW - T.P(2), r.Height);
-                g.DrawString("\uE76C", _fontIcon, br, ar, sfIcon);
+                var ar = new Rectangle(r.Right - _arrowW, r.Y, _arrowW - T.P(2), r.Height);
+                TextRenderer.DrawText(g, "\uE76C", _fontIcon, ar, it.Enabled ? T.Text : fg,
+                    TextFlags | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             }
             else if (it.Shortcut.Length > 0)
             {
-                using var br = new SolidBrush(it.Enabled ? Color.FromArgb(70, 70, 70) : fg);
-                using var sf = new StringFormat(StringFormat.GenericTypographic) { Alignment = StringAlignment.Far };
-                sf.FormatFlags |= StringFormatFlags.NoWrap;
-                float ty2 = r.Y + (r.Height - _font.GetHeight(g)) / 2f - T.Q(0.6f);
-                g.DrawString(it.Shortcut, _fontShort, br, r.Right - T.P(14), ty2, sf);
+                var sr = new Rectangle(r.X, r.Y, Math.Max(0, r.Width - T.P(14)), r.Height);
+                TextRenderer.DrawText(g, it.Shortcut, _fontShort, sr, it.Enabled ? T.MenuShortcut : fg,
+                    TextFlags | TextFormatFlags.VerticalCenter | TextFormatFlags.Right);
             }
         }
     }
@@ -288,6 +297,7 @@ internal sealed class ChartPopupMenu : Form
         Invalidate();
         var child = new ChartPopupMenu(it.Sub);
         _child = child;
+        Open.Add(child);
         int x = Right - T.P(2);
         int y = Top + _rects[idx].Y - _pad;
         var wa = Screen.FromPoint(new Point(x, y)).WorkingArea;

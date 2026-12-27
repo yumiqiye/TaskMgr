@@ -22,8 +22,33 @@ public class MainForm : Form
     private int _hover = -1;
     private int _hot = -1;
     private bool _max;
+    private int _edge;
+    private readonly bool _restoreUi;
+    private NotifyIcon? _tray;
+    private ContextMenuStrip? _trayMenu;
+    private bool _resizing;
+    private int _resizeEdge;
+    private Point _resizeStart;
+    private Rectangle _resizeStartBounds;
+    private bool _lastDark;
 
     private const int MOD_ALT = 1, MOD_CONTROL = 2, MOD_SHIFT = 4, WM_HOTKEY = 0x0312;
+    private const int WM_GETMINMAXINFO = 0x0024;
+    private const int WM_SETTINGCHANGE = 0x001A, WM_THEMECHANGED = 0x031A;
+    private const int HTLEFT = 10, HTRIGHT = 11, HTTOP = 12, HTTOPLEFT = 13, HTTOPRIGHT = 14, HTBOTTOM = 15, HTBOTTOMLEFT = 16, HTBOTTOMRIGHT = 17;
+
+    [StructLayout(LayoutKind.Sequential)] private struct POINT { public int X, Y; }
+    [StructLayout(LayoutKind.Sequential)] private struct RECT { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] private struct MINMAXINFO
+    {
+        public POINT ptReserved, ptMaxSize, ptMaxPosition, ptMinTrackSize, ptMaxTrackSize;
+    }
+    [StructLayout(LayoutKind.Sequential)] private struct MONITORINFO
+    {
+        public int cbSize; public RECT rcMonitor, rcWork; public int dwFlags;
+    }
+    [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr hwnd, int flags);
+    [DllImport("user32.dll")] private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
 
     // 真机 24H2 导航栏 / 工具栏图标直接取自反编译的 XAML（Segoe Fluent Icons，矢量字形，任意 DPI 清晰）：
     // NavigationControl.xaml: Processes=ECAA Performance=E9D9 AppHistory=E81C StartupApps=EC4A Users=E716 Details=E8FD Services=EA86；
@@ -49,19 +74,20 @@ public class MainForm : Form
         catch { return null; }
     }
 
-    public MainForm() : this(ProfileStore.Load()) { }
+    public MainForm() : this(ProfileStore.Load(), true) { }
 
-    internal MainForm(Profile p)
+    internal MainForm(Profile p) : this(p, false) { }
+
+    internal MainForm(Profile p, bool restoreUi)
     {
         _p = p;
+        _restoreUi = restoreUi;
         Text = "任务管理器";
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.CenterScreen;
-        BackColor = T.Bg;
-        DoubleBuffered = true;
+        ShowInTaskbar = true;
         KeyPreview = true;
         AutoScaleMode = AutoScaleMode.None;
-        ClientSize = new Size(1360, 795);
         try
         {
             var s = typeof(MainForm).Assembly.GetManifestResourceStream("TaskMgr.app.ico");
@@ -70,12 +96,18 @@ public class MainForm : Form
         catch { }
 
         T.Init(DeviceDpi / 96f);
+        T.ApplyTheme(AppSettings.ThemeMode);
+        _lastDark = T.Dark;
+        BackColor = T.Bg;
+        DoubleBuffered = true;
+        ClientSize = new Size(T.P(1360f), T.P(795f));
         // 标题栏/运行按钮/导航栏全部改用 Segoe Fluent Icons 矢量字形；只保留 256px 的 app-icon 用于标题栏
         _icoApp = Res("app-icon");
 
         InitFonts();
 
-        _page = new PerfPage(_p) { Location = new Point(T.P(48), T.P(99)), Size = new Size(Width - T.P(48), Height - T.P(99)) };
+        _page = new PerfPage(_p) { Location = new Point(T.P(48), T.P(99)), Size = new Size(Width - T.P(48), Height - T.P(99)), Host = this };
+        _page.ViewStateChanged += OnPageViewStateChanged;
         Controls.Add(_page);
         _chrome = new ChromeLayer(this) { Dock = DockStyle.Fill };
         Controls.Add(_chrome);
@@ -89,13 +121,7 @@ public class MainForm : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        try
-        {
-            int on = 1, round = 2;
-            DwmSetWindowAttribute(Handle, 20, ref on, 4);
-            DwmSetWindowAttribute(Handle, 33, ref round, 4);
-        }
-        catch { }
+        UpdateDwmAttributes();
         T.Init(DeviceDpi / 96f);
         var want = new Size(T.P(1360f), T.P(795f));
         ClientSize = want;
@@ -107,8 +133,36 @@ public class MainForm : Form
         RegisterHotKey(Handle, 1, MOD_CONTROL | MOD_ALT, 'M');
     }
 
+    // DWM 深色标题栏属性 + 圆角策略：普通窗口圆角，最大化/全屏改为直角
+    private void UpdateDwmAttributes()
+    {
+        if (!IsHandleCreated) return;
+        try
+        {
+            int dark = T.Dark ? 1 : 0;
+            DwmSetWindowAttribute(Handle, 20, ref dark, 4);
+            int corner = WindowState == FormWindowState.Maximized ? 1 : 2; // 1=DONOTROUND, 2=ROUND
+            DwmSetWindowAttribute(Handle, 33, ref corner, 4);
+        }
+        catch { }
+    }
+
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
+        if (_restoreUi)
+        {
+            try
+            {
+                var b = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+                string state = WindowState == FormWindowState.Maximized ? "max" : "normal";
+                AppSettings.WindowBounds = $"{state}|{b.X},{b.Y},{b.Width},{b.Height}";
+                AppSettings.LastDevice = _page.CurrentDeviceKey;
+                AppSettings.LastCpuView = _page.CurrentCpuViewFlags;
+                AppSettings.Save();
+            }
+            catch { }
+        }
+        try { _tray?.Dispose(); _trayMenu?.Dispose(); } catch { }
         UnregisterHotKey(Handle, 1);
         base.OnFormClosed(e);
     }
@@ -116,13 +170,217 @@ public class MainForm : Form
     protected override void WndProc(ref Message m)
     {
         if (m.Msg == WM_HOTKEY) { ShowEditor(); return; }
+        if (m.Msg == WM_GETMINMAXINFO && m.LParam != IntPtr.Zero)
+        {
+            base.WndProc(ref m);
+            try
+            {
+                var mmi = Marshal.PtrToStructure<MINMAXINFO>(m.LParam);
+                var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+                IntPtr mon = MonitorFromWindow(Handle, 2); // MONITOR_DEFAULTTONEAREST
+                if (mon != IntPtr.Zero && GetMonitorInfo(mon, ref mi))
+                {
+                    mmi.ptMaxPosition.X = mi.rcWork.Left - mi.rcMonitor.Left;
+                    mmi.ptMaxPosition.Y = mi.rcWork.Top - mi.rcMonitor.Top;
+                    mmi.ptMaxSize.X = mi.rcWork.Right - mi.rcWork.Left;
+                    mmi.ptMaxSize.Y = mi.rcWork.Bottom - mi.rcWork.Top;
+                    mmi.ptMinTrackSize.X = MinimumSize.Width;
+                    mmi.ptMinTrackSize.Y = MinimumSize.Height;
+                    Marshal.StructureToPtr(mmi, m.LParam, false);
+                }
+            }
+            catch { }
+            return;
+        }
         base.WndProc(ref m);
+        if (m.Msg == WM_SETTINGCHANGE || m.Msg == WM_THEMECHANGED)
+            CheckSystemThemeLive();
+    }
+
+    // 跟随系统：系统切换浅色/深色时实时刷新（UWP 同款行为）
+    private void CheckSystemThemeLive()
+    {
+        if (!IsHandleCreated) return;
+        if (T.ThemeMode != "system") { _lastDark = T.Dark; return; }
+        try
+        {
+            T.ApplyTheme("system");
+            if (T.Dark == _lastDark) return;
+            _lastDark = T.Dark;
+            BackColor = T.Bg;
+            UpdateDwmAttributes();
+            _page?.Reload();
+            _page?.Invalidate();
+            _chrome?.Invalidate();
+            Invalidate(true);
+        }
+        catch { }
+    }
+
+    // 供编辑窗口切换外观模式时实时同步主窗口
+    internal void RefreshThemeFromSettings()
+    {
+        try
+        {
+            T.ApplyTheme(AppSettings.ThemeMode);
+            _lastDark = T.Dark;
+            BackColor = T.Bg;
+            UpdateDwmAttributes();
+            _page?.Reload();
+            _page?.Invalidate();
+            LayoutPage();
+            _chrome?.Invalidate();
+            Invalidate(true);
+        }
+        catch { }
     }
 
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
         FitClient();
+        if (_restoreUi)
+        {
+            RestoreWindowFromSettings();
+            SetupTray();
+            _page.RestoreView(AppSettings.LastDevice, AppSettings.LastCpuView);
+        }
+    }
+
+    private void OnPageViewStateChanged()
+    {
+        if (!_restoreUi) return;
+        SaveViewState();
+    }
+
+    private void SaveViewState()
+    {
+        try
+        {
+            AppSettings.LastDevice = _page.CurrentDeviceKey;
+            AppSettings.LastCpuView = _page.CurrentCpuViewFlags;
+            AppSettings.Save();
+        }
+        catch { }
+    }
+
+    private void RestoreWindowFromSettings()
+    {
+        try
+        {
+            string s = AppSettings.WindowBounds;
+            if (string.IsNullOrWhiteSpace(s)) return;
+            var parts = s.Split('|');
+            if (parts.Length < 2) return;
+            var nums = parts[1].Split(',');
+            if (nums.Length != 4 || !int.TryParse(nums[0], out int x) || !int.TryParse(nums[1], out int y) ||
+                !int.TryParse(nums[2], out int w) || !int.TryParse(nums[3], out int h)) return;
+            var wa = Screen.FromPoint(new Point(x + w / 2, y + h / 2)).WorkingArea;
+            if (w < MinimumSize.Width || h < MinimumSize.Height) return;
+            // 保证标题栏至少有一部分在屏幕工作区内
+            if (x > wa.Right - T.P(120) || x + w < wa.Left + T.P(120) || y > wa.Bottom - T.P(48) || y + h < wa.Top + T.P(48)) return;
+            StartPosition = FormStartPosition.Manual;
+            Bounds = new Rectangle(x, y, w, h);
+            if (parts[0] == "max") ToggleMaximize(true);
+            LayoutPage();
+            _page?.Relayout();
+            _chrome.Invalidate();
+        }
+        catch { }
+    }
+
+    private void SetupTray()
+    {
+        try
+        {
+            _trayMenu = new ContextMenuStrip();
+            var show = new ToolStripMenuItem("显示主窗口");
+            show.Click += (_, _) => { Show(); if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal; Activate(); };
+            var exit = new ToolStripMenuItem("退出 TaskMgr");
+            exit.Click += (_, _) => Close();
+            _trayMenu.Items.Add(show);
+            _trayMenu.Items.Add(new ToolStripSeparator());
+            _trayMenu.Items.Add(exit);
+            _tray = new NotifyIcon { Icon = Icon, Text = "任务管理器", Visible = true, ContextMenuStrip = _trayMenu };
+            _tray.DoubleClick += (_, _) => { Show(); if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal; Activate(); };
+        }
+        catch { }
+    }
+
+    internal void ApplyThemeMode(string mode)
+    {
+        AppSettings.ThemeMode = T.NormalizeMode(mode);
+        AppSettings.Save();
+        T.ApplyTheme(AppSettings.ThemeMode);
+        _lastDark = T.Dark;
+        BackColor = T.Bg;
+        UpdateDwmAttributes();
+        if (_page != null) { _page.Reload(); _page.Invalidate(); }
+        LayoutPage();
+        _chrome?.Invalidate();
+        Invalidate(true);
+    }
+
+    private bool IsAutoStartEnabled()
+    {
+        try
+        {
+            using var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", false);
+            return k?.GetValue("TaskMgr") != null;
+        }
+        catch { return false; }
+    }
+
+    private void ToggleAutoStart()
+    {
+        try
+        {
+            using var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true);
+            if (k == null) return;
+            if (IsAutoStartEnabled()) k.DeleteValue("TaskMgr", false);
+            else
+            {
+                string exe = Environment.ProcessPath ?? Application.ExecutablePath;
+                k.SetValue("TaskMgr", $"\"{exe}\"");
+            }
+        }
+        catch { }
+    }
+
+    internal void OpenSettingsMenu(Point screenPt)
+    {
+        var scenarioItems = new List<ChartMenuItem>();
+        string currentScenario = LoadScenarios.Normalize(_p.Scenario);
+        foreach (var (key, name) in LoadScenarios.All)
+        {
+            string k = key;
+            scenarioItems.Add(new ChartMenuItem
+            {
+                Text = name, Radio = true, Checked = currentScenario == k,
+                OnClick = () => ApplyLoadScenario(k)
+            });
+        }
+        var items = new List<ChartMenuItem>
+        {
+            new() { Text = "场景负载", Sub = scenarioItems },
+            ChartMenuItem.Sep(),
+            new() { Text = "跟随系统", Radio = true, Checked = AppSettings.ThemeMode == "system", OnClick = () => ApplyThemeMode("system") },
+            new() { Text = "浅色", Radio = true, Checked = AppSettings.ThemeMode == "light", OnClick = () => ApplyThemeMode("light") },
+            new() { Text = "深色", Radio = true, Checked = AppSettings.ThemeMode == "dark", OnClick = () => ApplyThemeMode("dark") },
+            ChartMenuItem.Sep(),
+            new() { Text = "开机自动启动", Checked = IsAutoStartEnabled(), OnClick = ToggleAutoStart },
+            new() { Text = "系统规格编辑器…", Shortcut = "F2", OnClick = ShowEditor },
+            ChartMenuItem.Sep(),
+            new() { Text = "还原默认窗口大小", OnClick = () => { WindowState = FormWindowState.Normal; FitClient(); CenterToScreen(); LayoutPage(); _page?.Relayout(); _chrome.Invalidate(); } },
+        };
+        ChartPopupMenu.ShowMenu(items, screenPt, this);
+    }
+
+    internal void ApplyLoadScenario(string key)
+    {
+        key = LoadScenarios.Normalize(key);
+        _page.ApplyScenario(key);
+        ProfileStore.Save(_p);
     }
 
     // 把客户区精确锁定为 1360×795 DIP（125% = 1700×994 px）。
@@ -131,13 +389,34 @@ public class MainForm : Form
     internal void FitClient()
     {
         T.Init(DeviceDpi / 96f);
-        var want = new Size(T.P(1360f), T.P(795f));
+        var wa = Screen.FromControl(this).WorkingArea;
+        var want = new Size(Math.Min(T.P(1360f), Math.Max(T.P(600), wa.Width - T.P(24))),
+                            Math.Min(T.P(795f), Math.Max(T.P(420), wa.Height - T.P(24))));
         ClientSize = want;
         for (int k = 0; k < 3 && ClientSize != want; k++)
             ClientSize = new Size(want.Width - (ClientSize.Width - want.Width), want.Height - (ClientSize.Height - want.Height));
         LayoutPage();
         if (_page != null) _page.Relayout();
-        _chrome.Invalidate();
+        _chrome?.Invalidate();
+    }
+
+    private void ToggleMaximize(bool? forceMax = null)
+    {
+        bool toMax = forceMax ?? WindowState != FormWindowState.Maximized;
+        MaximizedBounds = Screen.FromControl(this).WorkingArea;
+        if (toMax)
+        {
+            if (WindowState != FormWindowState.Maximized) WindowState = FormWindowState.Maximized;
+        }
+        else
+        {
+            if (WindowState != FormWindowState.Normal) WindowState = FormWindowState.Normal;
+            LayoutPage();
+            _page?.Relayout();
+        }
+        _max = WindowState == FormWindowState.Maximized;
+        UpdateDwmAttributes();
+        _chrome?.Invalidate();
     }
 
     // 离屏渲染整窗客户区（自检截图用：不显示窗口、不置顶、不抢焦点，分辨率 = 客户区像素 1700x994 @125%）
@@ -168,14 +447,14 @@ public class MainForm : Form
         _page.Size = new Size(Math.Max(0, Width - l), Math.Max(0, Height - t));
     }
 
-    // 标题栏文字 / “性能”页头 / “运行新任务” 全部为中文，按真机使用 Microsoft YaHei UI：
-    // 标题 12 DIP 常规、页头 14 DIP 粗体、按钮 12 DIP 常规
+    // 标题栏文字 / “性能”页头 / “运行新任务” 按真机 24H2 截图核对：
+    // 标题 12 DIP 常规、页头 14 DIP 常规、按钮 12 DIP 常规
     private void InitFonts()
     {
-        _fTitle = T.Make(T.FamCjk, 12, FontStyle.Bold);
+        _fTitle = T.Make(T.FamCjk, 12);
         _fRun = T.Make(T.FamCjk, 12);
         _fRail = T.Make(T.FamCjk, 12);
-        _fHeader = T.Make(T.FamCjk, 14, FontStyle.Bold);
+        _fHeader = T.Make(T.FamCjk, 14);
         _fGlyph = T.F(10, FontStyle.Bold);
         _fDots = T.F(14, FontStyle.Bold);
     }
@@ -245,7 +524,7 @@ public class MainForm : Form
             path.AddLine(Width, hy + HeaderH, RailW, hy + HeaderH);
             path.AddLine(RailW, hy + HeaderH, RailW, hy + cr);
             path.CloseFigure();
-            using var wb = new SolidBrush(Color.White);
+            using var wb = new SolidBrush(T.Card);
             g.FillPath(wb, path);
         }
         using (var pen = new Pen(T.RailLine, 1))
@@ -281,7 +560,9 @@ public class MainForm : Form
             }
             DrawGlyph(g, icons[i], 24f, cy, 16f, T.Text);
         }
-        DrawGlyph(g, GSettings, 24f, 767f, 16f, T.Text);
+        float gy = (float)(Height / T.Scale) - 28f;
+        if (_hot == 100) FillRound(g, new Rectangle(T.P(4), T.P(gy - 18f), T.P(40), T.P(36)), T.HoverRow, T.P(4));
+        DrawGlyph(g, GSettings, 24f, gy, 16f, T.Text);
 
         // 内容区头：白色卡片已按圆角路径填充（见上），这里只画页头文字与按钮
         DrawText(g, "性能", _fHeader, T.Text, T.P(62), hy + T.P(20));
@@ -314,7 +595,7 @@ public class MainForm : Form
             g.DrawLine(pen, RailW, TitleH + HeaderH - 1, Width, TitleH + HeaderH - 1);
 
         // 外框
-        using (var pen = new Pen(Color.FromArgb(210, 210, 210), 1))
+        using (var pen = new Pen(T.WindowBorder, 1))
             g.DrawRectangle(pen, new Rectangle(0, 0, Width - 1, Height - 1));
     }
 
@@ -326,7 +607,7 @@ public class MainForm : Form
         bool hov = _hover == i;
         if (hov)
         {
-            using var br = new SolidBrush(i == 2 ? Color.FromArgb(196, 43, 28) : Color.FromArgb(228, 233, 238));
+            using var br = new SolidBrush(i == 2 ? Color.FromArgb(196, 43, 28) : T.HoverRow);
             g.FillRectangle(br, r);
         }
         using var font = Glyph();
@@ -405,24 +686,157 @@ public class MainForm : Form
     }
 
     // ---------------- 交互（由 ChromeLayer 转发） ----------------
-    internal void ChromeMouseMove(MouseEventArgs e)
+    private Rectangle GearRect => new(T.P(4), Height - T.P(48), T.P(40), T.P(40));
+
+    internal int HitTestEdge(Point p)
     {
-        int h = -1;
-        for (int i = 0; i < 3; i++) if (BtnRect(i).Contains(e.Location)) h = i;
-        SetHover(h);
+        if (WindowState == FormWindowState.Maximized) return 0;
+        int bw = T.P(6);
+        bool l = p.X <= bw, r = p.X >= ClientSize.Width - bw - 1, t = p.Y <= bw, b = p.Y >= ClientSize.Height - bw - 1;
+        if (l && t) return HTTOPLEFT;
+        if (r && t) return HTTOPRIGHT;
+        if (l && b) return HTBOTTOMLEFT;
+        if (r && b) return HTBOTTOMRIGHT;
+        if (l) return HTLEFT;
+        if (r) return HTRIGHT;
+        if (t) return HTTOP;
+        if (b) return HTBOTTOM;
+        return 0;
     }
 
-    internal void ChromeLeave() => SetHover(-1);
+    internal Cursor CursorForEdge(int edge) => edge switch
+    {
+        HTLEFT or HTRIGHT => Cursors.SizeWE,
+        HTTOP or HTBOTTOM => Cursors.SizeNS,
+        HTTOPLEFT or HTBOTTOMRIGHT => Cursors.SizeNWSE,
+        _ => Cursors.SizeNESW
+    };
+
+    // 手动缩放：不依赖系统非客户区命中（无边框窗口的子控件覆盖了全部客户区），
+    // 由 ChromeLayer / PerfPage 在鼠标按下时把边缘命中转发到这里，捕获鼠标后实时修改 Bounds。
+    internal void BeginManualResize(int edge)
+    {
+        if (edge == 0 || WindowState == FormWindowState.Maximized) return;
+        _resizing = true;
+        _resizeEdge = edge;
+        _resizeStart = Cursor.Position;
+        _resizeStartBounds = Bounds;
+        if (!Capture) Capture = true;
+    }
+
+    private void UpdateManualResize()
+    {
+        if (!_resizing) return;
+        var cur = Cursor.Position;
+        int dx = cur.X - _resizeStart.X, dy = cur.Y - _resizeStart.Y;
+        int minW = MinimumSize.Width, minH = MinimumSize.Height;
+        var r = _resizeStartBounds;
+        int l = r.Left, t = r.Top, rt = r.Right, b = r.Bottom;
+        bool left = _resizeEdge is HTLEFT or HTTOPLEFT or HTBOTTOMLEFT;
+        bool right = _resizeEdge is HTRIGHT or HTTOPRIGHT or HTBOTTOMRIGHT;
+        bool top = _resizeEdge is HTTOP or HTTOPLEFT or HTTOPRIGHT;
+        bool bottom = _resizeEdge is HTBOTTOM or HTBOTTOMLEFT or HTBOTTOMRIGHT;
+        if (left) l = Math.Min(r.Right - minW, r.Left + dx);
+        if (right) rt = Math.Max(r.Left + minW, r.Right + dx);
+        if (top) t = Math.Min(r.Bottom - minH, r.Top + dy);
+        if (bottom) b = Math.Max(r.Top + minH, r.Bottom + dy);
+        var nb = new Rectangle(l, t, rt - l, b - t);
+        if (nb != Bounds) Bounds = nb;
+    }
+
+    private void EndManualResize()
+    {
+        _resizing = false;
+        _resizeEdge = 0;
+        if (Capture) Capture = false;
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        if (_resizing) { UpdateManualResize(); return; }
+        base.OnMouseMove(e);
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        if (_resizing && e.Button == MouseButtons.Left) { EndManualResize(); return; }
+        base.OnMouseUp(e);
+    }
+
+    protected override void OnMouseCaptureChanged(EventArgs e)
+    {
+        base.OnMouseCaptureChanged(e);
+        if (_resizing && !Capture) { _resizing = false; _resizeEdge = 0; }
+    }
+
+    internal void ChromeMouseMove(MouseEventArgs e)
+    {
+        // 标题栏窗口按钮优先于边缘缩放命中（与原生窗口一致：点到按钮最上沿也是按钮）
+        int h = -1;
+        for (int i = 0; i < 3; i++) if (BtnRect(i).Contains(e.Location)) h = i;
+        if (h >= 0)
+        {
+            _edge = 0;
+            _chrome.Cursor = Cursors.Default;
+            int nh0 = 0;
+            if (nh0 != _hot) { _hot = nh0; _chrome.Invalidate(); }
+            SetHover(h);
+            return;
+        }
+        int edge = HitTestEdge(e.Location);
+        _edge = edge;
+        if (edge != 0)
+        {
+            _chrome.Cursor = CursorForEdge(edge);
+            SetHover(-1);
+            if (_hot != 0) { _hot = 0; _chrome.Invalidate(); }
+            return;
+        }
+        _chrome.Cursor = Cursors.Default;
+        int nh = GearRect.Contains(e.Location) ? 100 : 0;
+        if (nh != _hot) { _hot = nh; _chrome.Invalidate(); }
+        SetHover(-1);
+    }
+
+    internal void ChromeLeave()
+    {
+        _edge = 0;
+        _chrome.Cursor = Cursors.Default;
+        if (_hot != 0) { _hot = 0; _chrome.Invalidate(); }
+        SetHover(-1);
+    }
 
     internal void ChromeMouseDown(MouseEventArgs e)
     {
+        if (e.Button == MouseButtons.Right)
+        {
+            if (e.Y < TitleH || GearRect.Contains(e.Location) || e.Y < T.P(99))
+                OpenSettingsMenu(PointToScreen(e.Location));
+            return;
+        }
         if (e.Button != MouseButtons.Left) return;
         int h = -1;
         for (int i = 0; i < 3; i++) if (BtnRect(i).Contains(e.Location)) h = i;
-        if (h == 0) WindowState = FormWindowState.Minimized;
-        else if (h == 1) { _max = !_max; WindowState = _max ? FormWindowState.Maximized : FormWindowState.Normal; }
-        else if (h == 2) Close();
-        else if (e.Y < TitleH)
+        if (h >= 0)
+        {
+            if (h == 0) WindowState = FormWindowState.Minimized;
+            else if (h == 1) ToggleMaximize();
+            else if (h == 2) Close();
+            return;
+        }
+        int edge = HitTestEdge(e.Location);
+        if (edge != 0)
+        {
+            _edge = edge;
+            BeginManualResize(edge);
+            return;
+        }
+        if (GearRect.Contains(e.Location))
+        {
+            OpenSettingsMenu(PointToScreen(new Point(GearRect.Right, GearRect.Top + T.P(8))));
+            return;
+        }
+        if (e.Y < TitleH)
         {
             ReleaseCapture();
             SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero);
@@ -433,15 +847,20 @@ public class MainForm : Form
     {
         if (e.Y < TitleH && e.Button == MouseButtons.Left)
         {
-            _max = !_max;
-            WindowState = _max ? FormWindowState.Maximized : FormWindowState.Normal;
+            int h = -1;
+            for (int i = 0; i < 3; i++) if (BtnRect(i).Contains(e.Location)) h = i;
+            if (h < 0) ToggleMaximize();
         }
     }
 
     protected override void OnResize(EventArgs e)
     {
         base.OnResize(e);
+        _max = WindowState == FormWindowState.Maximized;
         LayoutPage();
+        if (!IsHandleCreated) return;
+        UpdateDwmAttributes();
+        _chrome?.Invalidate();
     }
 }
 
