@@ -58,19 +58,7 @@ static class Program
                             using (var sd2 = new ServerConfigDialog(srv))
                                 sd2.DebugSave(Path.Combine(edir, "服务器-配置窗口-4096GB-8卡.png"), 4096, 8);
                         }
-                        dlg.DebugSaveAddFilter("处理器", "AMD", "Ryzen 9000", Path.Combine(edir, "筛选-处理器-AMD-Ryzen9000.png"));
-                        dlg.DebugSaveAddFilter("处理器", "Intel", "Core 14 代", Path.Combine(edir, "筛选-处理器-Intel-Core14.png"));
-                        dlg.DebugSaveAddFilter("存储", "三星", "990 PRO", Path.Combine(edir, "筛选-存储-三星-990PRO.png"));
-                        dlg.DebugSaveAddFilter("显卡", "NVIDIA", "GeForce RTX 50", Path.Combine(edir, "筛选-显卡-NVIDIA-RTX50.png"));
-                        dlg.DebugSaveAddFilter("网络", "Intel", "Wi-Fi 7", Path.Combine(edir, "筛选-网络-Intel-WiFi7.png"));
-                        dlg.DebugSaveAddFilter("品牌机", "联想", "拯救者 刃9000K", Path.Combine(edir, "筛选-品牌机-联想-拯救者.png"));
-                        dlg.DebugSaveAddFilter("全家桶", "华硕", "ROG 全家桶", Path.Combine(edir, "筛选-全家桶-华硕-ROG.png"));
-                        dlg.DebugSaveAddSearch("全家桶", "5090", Path.Combine(edir, "搜索-全家桶-5090.png"));
-                        dlg.DebugSaveAddSearch("品牌机", "4090", Path.Combine(edir, "搜索-全局-4090.png"));
-                        dlg.DebugSaveAddSearch("显卡", "RTX 5090", Path.Combine(edir, "搜索-全局-RTX5090.png"));
-                        dlg.DebugSaveAddSearch("处理器", "AMD 9950", Path.Combine(edir, "搜索-全局-AMD9950.png"));
-                        dlg.DebugSaveAddSearch("显卡", "rtxpro6000", Path.Combine(edir, "搜索-全局-rtxpro6000.png"));
-                    }
+                        }
                     var f = new MainForm(p);
                     var _ = f.Handle;
                     f.FitClient();

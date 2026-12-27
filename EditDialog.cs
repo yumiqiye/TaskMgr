@@ -1621,26 +1621,7 @@ public class EditDialog : Form
         DebugSave("添加硬件", path);
     }
 
-    internal void DebugSaveAddFilter(string category, string company, string series, string path)
-    {
-        _addCategory = category;
-        _addCompany = company;
-        _addSeries = series;
-        _addSearch = "";
-        if (_addSearchBox != null) _addSearchBox.Text = "";
-        DebugSave("添加硬件", path);
-    }
-
-    internal void DebugSaveAddSearch(string category, string query, string path)
-    {
-        _addCategory = category;
-        _addCompany = "全部公司";
-        _addSeries = "全部系列";
-        _addSearch = query;
-        if (_addSearchBox != null) _addSearchBox.Text = query;
-        DebugSave("添加硬件", path);
-    }
-
+    
     internal bool DebugApplyPreset(string category, string titleContains, bool append = false)
     {
         var pr = HardwarePresets.For(category)
