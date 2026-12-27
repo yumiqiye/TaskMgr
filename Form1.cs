@@ -30,6 +30,12 @@ public class MainForm : Form
     private int _resizeEdge;
     private Point _resizeStart;
     private Rectangle _resizeStartBounds;
+    private bool _dragging, _dragMoved, _dragFromMax;
+    private Point _dragStartCursor, _dragOffset;
+    private Rectangle _dragStartBounds;
+    private Size _dragSize;
+    private int _lastTitleDownTicks;
+    private Point _lastTitleDownScreen;
     private bool _lastDark;
 
     private const int MOD_ALT = 1, MOD_CONTROL = 2, MOD_SHIFT = 4, WM_HOTKEY = 0x0312;
@@ -58,8 +64,6 @@ public class MainForm : Form
 
     [DllImport("user32.dll")] private static extern bool RegisterHotKey(IntPtr h, int id, int mods, int vk);
     [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr h, int id);
-    [DllImport("user32.dll")] private static extern bool ReleaseCapture();
-    [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int val, int size);
 
     public static Image? Res(string name)
@@ -400,10 +404,10 @@ public class MainForm : Form
         _chrome?.Invalidate();
     }
 
-    private void ToggleMaximize(bool? forceMax = null)
+    private void ToggleMaximize(bool? forceMax = null, Rectangle? area = null)
     {
         bool toMax = forceMax ?? WindowState != FormWindowState.Maximized;
-        MaximizedBounds = Screen.FromControl(this).WorkingArea;
+        MaximizedBounds = area ?? Screen.FromControl(this).WorkingArea;
         if (toMax)
         {
             if (WindowState != FormWindowState.Maximized) WindowState = FormWindowState.Maximized;
@@ -769,8 +773,57 @@ public class MainForm : Form
         if (_resizing && !Capture) { _resizing = false; _resizeEdge = 0; }
     }
 
+    private void EndDrag(bool allowSnap)
+    {
+        if (!_dragging) return;
+        var cur = Cursor.Position;
+        bool moved = _dragMoved;
+        _dragging = false;
+        _dragMoved = false;
+        if (_chrome.Capture) _chrome.Capture = false;
+        if (!moved) return;
+        _lastTitleDownTicks = 0;
+        if (!allowSnap || WindowState == FormWindowState.Maximized) return;
+        var wa = Screen.FromPoint(cur).WorkingArea;
+        if (cur.Y <= wa.Top + T.P(8))
+            ToggleMaximize(true, wa);
+    }
+
+    private void UpdateDrag()
+    {
+        var cur = Cursor.Position;
+        int dx = cur.X - _dragStartCursor.X, dy = cur.Y - _dragStartCursor.Y;
+        if (!_dragMoved)
+        {
+            if (Math.Abs(dx) < 5 && Math.Abs(dy) < 5) return;
+            _dragMoved = true;
+            if (_dragFromMax)
+            {
+                // 从最大化状态拖下时先还原，并让鼠标保持在标题栏上原来的相对位置
+                var maxRect = Bounds;
+                var rb = _dragStartBounds;
+                var wa = Screen.FromPoint(cur).WorkingArea;
+                int w = Math.Min(wa.Width, Math.Max(MinimumSize.Width, rb.Width));
+                int h = Math.Min(wa.Height, Math.Max(MinimumSize.Height, rb.Height));
+                double ratio = (double)(_dragStartCursor.X - maxRect.Left) / Math.Max(1, maxRect.Width);
+                ratio = Math.Clamp(ratio, 0.02, 0.98);
+                int topOff = Math.Clamp(_dragStartCursor.Y - maxRect.Top, T.P(10), Math.Max(T.P(10), TitleH - T.P(10)));
+                int nx = cur.X - (int)Math.Round(w * ratio);
+                int ny = cur.Y - topOff;
+                WindowState = FormWindowState.Normal;
+                Bounds = new Rectangle(nx, ny, w, h);
+                _dragOffset = new Point(cur.X - nx, cur.Y - ny);
+                _dragSize = new Size(w, h);
+                _dragFromMax = false;
+                return;
+            }
+        }
+        Bounds = new Rectangle(cur.X - _dragOffset.X, cur.Y - _dragOffset.Y, _dragSize.Width, _dragSize.Height);
+    }
+
     internal void ChromeMouseMove(MouseEventArgs e)
     {
+        if (_dragging) { UpdateDrag(); return; }
         // 标题栏窗口按钮优先于边缘缩放命中（与原生窗口一致：点到按钮最上沿也是按钮）
         int h = -1;
         for (int i = 0; i < 3; i++) if (BtnRect(i).Contains(e.Location)) h = i;
@@ -838,19 +891,46 @@ public class MainForm : Form
         }
         if (e.Y < TitleH)
         {
-            ReleaseCapture();
-            SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero);
+            var scr = PointToScreen(e.Location);
+            int now = Environment.TickCount;
+            bool dbl = _lastTitleDownTicks != 0 &&
+                unchecked((uint)(now - _lastTitleDownTicks)) <= (uint)SystemInformation.DoubleClickTime &&
+                new Rectangle(_lastTitleDownScreen.X - SystemInformation.DoubleClickSize.Width,
+                              _lastTitleDownScreen.Y - SystemInformation.DoubleClickSize.Height,
+                              SystemInformation.DoubleClickSize.Width * 2,
+                              SystemInformation.DoubleClickSize.Height * 2).Contains(scr);
+            if (dbl)
+            {
+                _lastTitleDownTicks = 0;
+                EndDrag(false);
+                ToggleMaximize();
+                return;
+            }
+            _lastTitleDownTicks = now;
+            _lastTitleDownScreen = scr;
+            Activate();
+            _dragFromMax = WindowState == FormWindowState.Maximized;
+            var rb = _dragFromMax ? RestoreBounds : Bounds;
+            if (rb.Width < MinimumSize.Width || rb.Height < MinimumSize.Height)
+                rb = new Rectangle(Left, Top, Math.Max(MinimumSize.Width, T.P(1360)), Math.Max(MinimumSize.Height, T.P(795)));
+            _dragStartBounds = rb;
+            _dragSize = rb.Size;
+            _dragStartCursor = Cursor.Position;
+            _dragOffset = new Point(_dragStartCursor.X - Bounds.Left, _dragStartCursor.Y - Bounds.Top);
+            _dragging = true;
+            _dragMoved = false;
+            _chrome.Capture = true;
         }
     }
 
-    internal void ChromeDoubleClick(MouseEventArgs e)
+    internal void ChromeMouseUp(MouseEventArgs e)
     {
-        if (e.Y < TitleH && e.Button == MouseButtons.Left)
-        {
-            int h = -1;
-            for (int i = 0; i < 3; i++) if (BtnRect(i).Contains(e.Location)) h = i;
-            if (h < 0) ToggleMaximize();
-        }
+        if (e.Button == MouseButtons.Left) EndDrag(true);
+    }
+
+    internal void ChromeMouseCaptureChanged()
+    {
+        if (_dragging && !_chrome.Capture) { _dragging = false; _dragMoved = false; _dragFromMax = false; }
     }
 
     protected override void OnResize(EventArgs e)
@@ -884,7 +964,8 @@ internal class ChromeLayer : Control
     protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); _f.ChromeMouseMove(e); }
     protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); _f.ChromeLeave(); }
     protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); _f.ChromeMouseDown(e); }
-    protected override void OnMouseDoubleClick(MouseEventArgs e) { base.OnMouseDoubleClick(e); _f.ChromeDoubleClick(e); }
+    protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); _f.ChromeMouseUp(e); }
+    protected override void OnMouseCaptureChanged(EventArgs e) { base.OnMouseCaptureChanged(e); _f.ChromeMouseCaptureChanged(); }
 }
 
 
