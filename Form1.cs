@@ -423,25 +423,6 @@ public class MainForm : Form
         _chrome?.Invalidate();
     }
 
-    // 离屏渲染整窗客户区（自检截图用：不显示窗口、不置顶、不抢焦点，分辨率 = 客户区像素 1700x994 @125%）
-    internal Bitmap RenderClient()
-    {
-        var bmp = new Bitmap(ClientSize.Width, ClientSize.Height);
-        bmp.SetResolution(DeviceDpi, DeviceDpi);
-        using (var g = Graphics.FromImage(bmp))
-        {
-            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
-            using (var bg = new SolidBrush(T.Bg)) g.FillRectangle(bg, 0, 0, bmp.Width, bmp.Height);
-            // 先画页面（PaintTo 会清空整张位图），再画外壳（导航栏 / 标题栏 / 页头）
-            var st = g.Save();
-            g.TranslateTransform(_page.Left, _page.Top);
-            _page.PaintTo(g);
-            g.Restore(st);
-            DrawChrome(g);
-        }
-        return bmp;
-    }
-
     // 页面区域始终跟随客户区：左边距 48 DIP、顶部 99 DIP，右侧/底部随窗口伸缩
     private void LayoutPage()
     {
@@ -490,11 +471,7 @@ public class MainForm : Form
         }
     }
 
-    public void TickNow() { _p.UptimeSeconds++; _page.Tick(); }
-    public void Select(int i) => _page.Select(i);
-    public void SetCpuView(bool logical, bool summary, bool kernel) => _page.SetCpuView(logical, summary, kernel);
-    public void OpenChartMenuAt(Point clientPt) => _page.OpenChartMenuAt(clientPt);
-
+    
     // ---------------- 绘制 ----------------
     private int TitleH => T.P(48);
     private int RailW => T.P(48);

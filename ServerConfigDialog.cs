@@ -426,24 +426,6 @@ internal sealed class ServerConfigDialog : Form
         }
     }
 
-    // 离屏验证用：直接指定选项并渲染到 PNG
-    internal void DebugSave(string path, double? memGb = null, int? gpuCount = null)
-    {
-        if (memGb.HasValue) _memGb = memGb.Value;
-        if (gpuCount.HasValue) _gpuCount = gpuCount.Value;
-        UpdateSelectionUi();
-        StartPosition = FormStartPosition.Manual;
-        Location = new Point(-4000, -4000);
-        ShowInTaskbar = false;
-        Opacity = 0;
-        Show();
-        Application.DoEvents();
-        using var bmp = new Bitmap(ClientSize.Width, ClientSize.Height);
-        DrawToBitmap(bmp, new Rectangle(0, 0, ClientSize.Width, ClientSize.Height));
-        bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
-        Close();
-    }
-
     private static GraphicsPath RoundRect(Rectangle r, int radius)
     {
         var p = new GraphicsPath();

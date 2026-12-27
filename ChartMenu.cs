@@ -319,10 +319,6 @@ internal sealed class ChartPopupMenu : Form
         if (c != null && !c.IsDisposed) { try { c.Close(); } catch { } }
     }
 
-    internal void DebugOpenSub(int idx) => OpenChild(idx);
-    internal ChartPopupMenu? DebugChild => _child;
-    internal void DebugHover(int idx) { _hover = idx; Invalidate(); Update(); }
-
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);

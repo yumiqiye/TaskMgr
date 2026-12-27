@@ -39,7 +39,6 @@ public class EditDialog : Form
     private readonly Font _fTitle = T.Make(T.FamCjk, 12);
     private readonly Image? _icoApp = MainForm.Res("app-icon");
     private string _section = "系统";
-    private bool _suppressStateSave;
     private bool _themeLoading;
     private bool _lastDark;
     private readonly List<(TextBox Box, Func<string> Auto)> _autoBoxes = new();
@@ -1609,120 +1608,6 @@ public class EditDialog : Form
         if (p.Visible) _host.AutoScrollMinSize = new Size(0, p.Height);
     }
 
-    internal void DebugShow(string name) => ShowSection(name);
-
-    internal void DebugSaveAddCategory(string category, string path)
-    {
-        _addCategory = category;
-        _addCompany = "全部公司";
-        _addSeries = "全部系列";
-        _addSearch = "";
-        if (_addSearchBox != null) _addSearchBox.Text = "";
-        DebugSave("添加硬件", path);
-    }
-
-    
-    internal bool DebugApplyPreset(string category, string titleContains, bool append = false)
-    {
-        var pr = HardwarePresets.For(category)
-            .FirstOrDefault(x => x.Title.Contains(titleContains, StringComparison.OrdinalIgnoreCase));
-        if (pr == null) return false;
-        _suppressStateSave = true;
-        ApplyPreset(pr, append);
-        return true;
-    }
-
-    internal bool DebugApplyPresetGlobal(string titleContains, bool append = false)
-    {
-        foreach (var cat in HardwarePresets.Categories)
-        {
-            var pr = HardwarePresets.For(cat)
-                .FirstOrDefault(x => x.Title.Contains(titleContains, StringComparison.OrdinalIgnoreCase));
-            if (pr == null) continue;
-            _suppressStateSave = true;
-            ApplyPreset(pr, append);
-            return true;
-        }
-        return false;
-    }
-
-    internal void DebugSaveScheme(string name)
-    {
-        if (_schemeNameBox != null) _schemeNameBox.Text = name;
-        SaveCurrentScheme();
-    }
-
-    internal void DebugSwitchScheme(string name)
-    {
-        _suppressStateSave = true;
-        SwitchScheme(name);
-    }
-
-    internal void DebugDeleteScheme(string name) => DeleteScheme(name, false);
-    internal bool DebugRenameScheme(string oldName, string newName)
-    {
-        bool ok = SchemeStore.Rename(oldName, newName);
-        if (ok) { _schemes = SchemeStore.Load(); RefreshSchemeList(); SetSchemeStatus("已重命名为：" + newName); }
-        return ok;
-    }
-    internal bool DebugMoveScheme(string name, int delta)
-    {
-        bool ok = SchemeStore.Move(name, delta);
-        if (ok) { _schemes = SchemeStore.Load(); RefreshSchemeList(); }
-        return ok;
-    }
-    internal bool DebugToggleStartupScheme(string name)
-    {
-        bool isStartup = string.Equals(AppSettings.StartupScheme, name, StringComparison.OrdinalIgnoreCase);
-        AppSettings.StartupScheme = isStartup ? "" : name;
-        AppSettings.Save();
-        RefreshSchemeList();
-        return !isStartup;
-    }
-    internal string DebugExportJson()
-    {
-        ResolveAutoFields();
-        ApplyFields();
-        return ProfileStore.ToJson(_p);
-    }
-    internal bool DebugImportJson(string json)
-    {
-        var imp = ProfileStore.FromJson(json);
-        if (imp == null) return false;
-        ApplyImportedProfile(imp, "已导入配置。");
-        return true;
-    }
-    internal string DebugSchemeState() =>
-        $"startup={AppSettings.StartupScheme}; schemes=[{string.Join(", ", SchemeStore.Load().Select(s => s.Name))}]";
-    internal string DebugAutoState(Profile p) =>
-        $"Mem total={p.Mem.TotalGb:0.0} used={p.Mem.UsedGb:0.0} usedRange={p.MemUsedMin:0.0}~{p.MemUsedMax:0.0} cached={p.Mem.CachedGb:0.0} committed={p.Mem.CommittedGb:0.0}; " +
-        $"CPU0 load={p.Cpu.LoadLo:0.##}~{p.Cpu.LoadHi:0.##} ghz={p.Cpu.GhzLo:0.##}~{p.Cpu.GhzHi:0.##}; " +
-        $"GPU0 ded={p.Gpus[0].DedLo:0.##}~{p.Gpus[0].DedHi:0.##} shared={p.Gpus[0].SharedLo:0.##}~{p.Gpus[0].SharedHi:0.##}";
-
-    internal string DebugDescribe() =>
-        $"CPU={_p.Cpus.Count} [{string.Join(", ", _p.Cpus.Select(c => c.Name))}]; GPU={_p.Gpus.Count} [{string.Join(", ", _p.Gpus.Select(g => g.Name))}]; Disk={_p.Disks.Count} [{string.Join(", ", _p.Disks.Select(d => d.Letters + " " + d.Model))}]; Net={_p.Nets.Count}; Extra={_p.Extras.Count}";
-
-    internal void DebugSave(string name, string path)
-    {
-        _suppressStateSave = true;
-        if (!Visible)
-        {
-            ShowInTaskbar = false;
-            StartPosition = FormStartPosition.Manual;
-            Location = new Point(-4000, -4000);
-            Opacity = 0;
-            Show();
-            Application.DoEvents();
-        }
-        DebugShow(name);
-        PerformLayout();
-        _host.PerformLayout();
-        Application.DoEvents();
-        using var bmp = new Bitmap(ClientSize.Width, ClientSize.Height);
-        DrawToBitmap(bmp, new Rectangle(0, 0, ClientSize.Width, ClientSize.Height));
-        bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
-    }
-
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
@@ -1814,7 +1699,7 @@ public class EditDialog : Form
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         // 记住最后停留的页面（关闭窗口/Cancel 也记住；独立小文件，不污染硬件配置）
-        if (!_suppressStateSave) EditorState.Save(_section);
+        EditorState.Save(_section);
         base.OnFormClosed(e);
     }
 

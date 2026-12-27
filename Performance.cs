@@ -1955,22 +1955,6 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
     // ---------------- 图表右键菜单 / 复制 ----------------
     private Rectangle ChartRect => new Rectangle(T.P(DetailX), T.P(ChartTop), ChartRight - T.P(DetailX), T.P(ChartBottom) - T.P(ChartTop));
 
-    public void SetCpuView(bool logical, bool summary, bool kernel)
-    {
-        int ci = Selected >= 0 && Selected < Devices.Count && Devices[Selected].Kind == "cpu" ? Devices[Selected].Ref : _lastCpuView;
-        if (ci < 0 || ci >= _cpuStates.Length) ci = 0;
-        if (_cpuStates.Length == 0) return;
-        _lastCpuView = ci;
-        var st = _cpuStates[ci];
-        st.Mode = logical ? CpuGraph.Logical : CpuGraph.Overall;
-        st.SummaryView = summary;
-        st.ShowKernel = kernel;
-        Invalidate();
-        ViewStateChanged?.Invoke();
-    }
-
-    public void OpenChartMenuAt(Point clientPt) => ShowChartMenu(PointToScreen(clientPt));
-
     protected override void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);

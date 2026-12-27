@@ -542,16 +542,10 @@ public static class AppSettings
         public int LastCpuView { get; set; } = 0;
     }
 
-    private static string? _testFilePath;
     private static bool _loaded;
     private static Data _d = new();
 
-    public static string? TestFilePath
-    {
-        get => _testFilePath;
-        set { _testFilePath = value; _loaded = false; _d = new(); }
-    }
-    public static string FilePath => _testFilePath ?? Path.Combine(ProfileStore.Dir, "settings.json");
+    public static string FilePath => Path.Combine(ProfileStore.Dir, "settings.json");
 
     private static readonly JsonSerializerOptions Opt = new()
     {
@@ -637,8 +631,7 @@ internal static class SchemeStore
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
-    public static string? TestFilePath { get; set; }
-    public static string FilePath => TestFilePath ?? Path.Combine(ProfileStore.Dir, "schemes.json");
+    public static string FilePath => Path.Combine(ProfileStore.Dir, "schemes.json");
 
     public static List<ConfigScheme> Load()
     {
