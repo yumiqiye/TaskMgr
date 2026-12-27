@@ -140,7 +140,6 @@ public class PerfPage : Control
     private Font _fLabelL = null!, _fLabelC = null!, _fValueL = null!, _fValueC = null!, _fCapL = null!, _fCapC = null!;
     private Font _fTileL = null!, _fTileC = null!, _fSubL = null!, _fSubC = null!, _fAxisL = null!, _fAxisC = null!, _fNetBigL = null!, _fNetBigC = null!;
     private bool _fonts;
-    private readonly Dictionary<int, (Font l, Font c)> _bigFitFonts = new();
     internal MainForm? Host;
 
     public PerfPage(Profile p)
@@ -1688,60 +1687,58 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
         for (int i = 0; i < 60; i++) shSeries.Add((float)Clamp(sharedUsed / sharedTot + (i % 5 == 0 ? 0.003 : 0), 0, 1));
         DrawMemGpuChart(g, shRect, shSeries, d);
 
-        // 信息三列（与真机 1700×994 截图坐标一致：235 / 348 / 450 DIP；服务器大显存/大共享内存自动缩字防重叠）
-        int x1 = T.P(235), x2 = T.P(348);
-        int rx = T.P(450);
-        int maxW1 = Math.Max(T.P(60), x2 - x1 - T.P(10));
-        int maxW2 = Math.Max(T.P(60), rx - x2 - T.P(10));
+        // 信息三列：按当前数值实际宽度动态排布，保持大号字体不缩小；后面的列和右侧信息整体右移避开
+        int temp = GpuTemp[Math.Min(d.Ref, GpuTemp.Length - 1)];
+        string loadText = $"{load:0}%";
+        string totalMemText = $"{dedUsed + sharedUsed:0.0}/{memTot + sharedTot:0.0} GB";
+        string dedMemText = $"{dedUsed:0.0}/{memTot:0.0} GB";
+        string sharedMemText = $"{sharedUsed:0.0}/{sharedTot:0.0} GB";
+        string tempText = $"{temp} °C";
+        int x1 = T.P(235);
+        int colGap = T.P(20);
+        float col1W = Math.Max(
+            Math.Max(MeasureRuns(g, "利用率", _fLabelL, _fLabelC), MeasureRuns(g, "GPU 内存", _fLabelL, _fLabelC)),
+            Math.Max(MeasureRuns(g, loadText, _fBigL, _fBigC), MeasureRuns(g, totalMemText, _fBigL, _fBigC)));
+        int x2 = x1 + (int)Math.Ceiling(col1W) + colGap;
+        float col2W = Math.Max(
+            Math.Max(MeasureRuns(g, "专用 GPU 内存", _fLabelL, _fLabelC), MeasureRuns(g, "共享 GPU 内存", _fLabelL, _fLabelC)),
+            Math.Max(MeasureRuns(g, "温度", _fLabelL, _fLabelC),
+                Math.Max(MeasureRuns(g, dedMemText, _fBigL, _fBigC),
+                    Math.Max(MeasureRuns(g, sharedMemText, _fBigL, _fBigC), MeasureRuns(g, tempText, _fBigL, _fBigC)))));
+        int rx = x2 + (int)Math.Ceiling(col2W) + colGap;
+
         DrawText(g, "利用率", _fLabelL, _fLabelC, T.Sub, x1, T.P(534));
-        DrawText(g, $"{load:0}%", _fBigL, _fBigC, T.Text, x1, T.P(552));
+        DrawText(g, loadText, _fBigL, _fBigC, T.Text, x1, T.P(552));
         DrawText(g, "专用 GPU 内存", _fLabelL, _fLabelC, T.Sub, x2, T.P(534));
-        DrawBigFit(g, $"{dedUsed:0.0}/{memTot:0.0} GB", x2, T.P(552), maxW2);
+        DrawText(g, dedMemText, _fBigL, _fBigC, T.Text, x2, T.P(552));
 
         DrawText(g, "GPU 内存", _fLabelL, _fLabelC, T.Sub, x1, T.P(583));
-        DrawBigFit(g, $"{dedUsed + sharedUsed:0.0}/{memTot + sharedTot:0.0} GB", x1, T.P(601), maxW1);
+        DrawText(g, totalMemText, _fBigL, _fBigC, T.Text, x1, T.P(601));
         DrawText(g, "共享 GPU 内存", _fLabelL, _fLabelC, T.Sub, x2, T.P(583));
-        DrawBigFit(g, $"{sharedUsed:0.0}/{sharedTot:0.0} GB", x2, T.P(601), maxW2);
+        DrawText(g, sharedMemText, _fBigL, _fBigC, T.Text, x2, T.P(601));
 
-        int temp = GpuTemp[Math.Min(d.Ref, GpuTemp.Length - 1)];
         DrawText(g, "温度", _fLabelL, _fLabelC, T.Sub, x2, T.P(632));
-        DrawBigFit(g, $"{temp} °C", x2, T.P(650), maxW2);
+        DrawText(g, tempText, _fBigL, _fBigC, T.Text, x2, T.P(650));
 
-        RightRow(g, 534, "驱动程序版本:", gpu.Driver, 450, 551);
-        RightRow(g, 553, "驱动程序日期:", gpu.DriverDate, 450, 551);
-        RightRow(g, 572, "DirectX 版本:", gpu.DxVersion, 450, 551);
-        RightRow(g, 591, "物理位置:", gpu.Location, 450, 551);
-        RightRow(g, 610, "为硬件保留的内存:", gpu.HardwareReserved, 450, 551);
-    }
-
-    private (Font l, Font c) BigFitFonts(float dip)
-    {
-        int key = (int)Math.Round(dip * 2f);
-        if (_bigFitFonts.TryGetValue(key, out var pair)) return pair;
-        var l = T.Make(T.FamLatinSemi, dip);
-        var c = T.Make(T.FamCjk, dip, FontStyle.Bold);
-        _bigFitFonts[key] = (l, c);
-        return (l, c);
-    }
-
-    private void DrawBigFit(Graphics g, string text, int x, int y, int maxWidthPx)
-    {
-        float measured = MeasureRuns(g, text, _fBigL, _fBigC);
-        if (measured + T.P(4) <= maxWidthPx)
+        var rows = new (int Y, string Label, string Value)[]
         {
-            DrawText(g, text, _fBigL, _fBigC, T.Text, x, y);
-            return;
-        }
-        float dip = Math.Max(12f, (float)Math.Floor(21.5f * maxWidthPx / measured * 2f) / 2f);
-        var (fl, fc) = BigFitFonts(dip);
-        while (dip > 12f && MeasureRuns(g, text, fl, fc) + T.P(4) > maxWidthPx)
+            (534, "驱动程序版本:", gpu.Driver),
+            (553, "驱动程序日期:", gpu.DriverDate),
+            (572, "DirectX 版本:", gpu.DxVersion),
+            (591, "物理位置:", gpu.Location),
+            (610, "为硬件保留的内存:", gpu.HardwareReserved)
+        };
+        float labelW = 0;
+        foreach (var r in rows) labelW = Math.Max(labelW, MeasureRuns(g, r.Label, _fLabelL, _fLabelC));
+        int vx = rx + (int)Math.Ceiling(labelW) + T.P(10);
+        foreach (var r in rows)
         {
-            dip -= 0.5f;
-            (fl, fc) = BigFitFonts(dip);
+            DrawText(g, r.Label, _fLabelL, _fLabelC, T.Sub, rx, T.P(r.Y) + T.P(1));
+            DrawText(g, r.Value, _fValueL, _fValueC, T.Text, vx, T.P(r.Y) - (T.HasCjk(r.Value) ? 0 : T.P(1)));
         }
-        DrawText(g, text, fl, fc, T.Text, x, y);
     }
 
+    
     private void DrawEngineChart(Graphics g, Rectangle r, List<float> series, string title, string pct, Device d, int headerY)
     {
         // 标题行：下拉箭头 + 名称 + 右侧百分比
