@@ -1,5 +1,11 @@
 # TaskMgr
 
+[![Latest Release](https://img.shields.io/github/v/release/yumiqiye/TaskMgr)](https://github.com/yumiqiye/TaskMgr/releases/latest) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+**下载：**[GitHub Releases 最新版本](https://github.com/yumiqiye/TaskMgr/releases/latest)（下载 `TaskMgr.exe` 直接运行）
+
+![TaskMgr 界面截图](docs/screenshot.png)
+
 装逼模拟器：一个用来“晒配置 / 整活”的 Windows 11 任务管理器性能页模拟器。
 
 界面按 Windows 11 24H2 任务管理器“性能”页复刻，但**完全不读取真实硬件**：CPU 型号、核心数、内存容量、显卡、磁盘、网卡、NPU 等规格全部由你手动填写，想写成什么高端配置就写成什么配置，专门用来装逼、截图、演示。
@@ -43,6 +49,7 @@ dotnet publish TaskMgr.csproj -c Release -r win-x64 --self-contained true `
 - `*.cs`：程序源码（WinForms 自绘界面）
 - `TaskMgr.csproj` / `app.manifest` / `app.ico`：工程与清单、图标
 - `Resources/`：内嵌图片资源
+- `docs/screenshot.png`：README 界面截图
 - 生成物 `bin/`、`obj/`、`dist/` 不入库
 
 ## 版权与许可
