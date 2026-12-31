@@ -1475,7 +1475,7 @@ public sealed class ProcessPage : Control
     }
 }
 
-// 假停止屏幕：Windows 11 24H2+ 真机为极简黑屏（无 :( / 二维码 / 蓝底），居中提示 + 进度 + 底部停止代码；ESC 退出
+// 假蓝屏：全屏经典蓝色停止屏幕（Windows 10/11 旧版布局：:( + 二维码 + 停止代码），ESC 退出
 public sealed class BsodForm : Form
 {
     internal static int OpenCount;
@@ -1485,7 +1485,10 @@ public sealed class BsodForm : Form
     private float _progress;
     private bool _escaped;
     private bool _cursorHidden;
-    private Font _fMain = null!, _fMainLatin = null!, _fSmall = null!;
+    private Font _fFace = null!, _fMsg = null!, _fProg = null!, _fSmall = null!;
+    private const string StopUrl = "https://www.windows.com/stopcode";
+
+    private static readonly Color Blue = Color.FromArgb(0, 120, 215);
 
     public BsodForm(Screen screen, string stopCode) : this(screen.Bounds, stopCode) { }
 
@@ -1500,15 +1503,14 @@ public sealed class BsodForm : Form
         TopMost = true;
         KeyPreview = true;
         AutoScaleMode = AutoScaleMode.None;
-        BackColor = Color.Black;
+        BackColor = Blue;
         DoubleBuffered = true;
         Text = "Windows";
         try { Cursor = Cursors.Default; } catch { }
         _timer.Tick += (_, _) =>
         {
             if (_progress >= 100f) { _timer.Stop(); return; }
-            // 24H2 新版停止屏幕优化了转储速度，进度通常 2~3 秒走完
-            _progress = Math.Min(100f, _progress + 5f);
+            _progress = Math.Min(100f, _progress + 0.85f);
             Invalidate();
         };
     }
@@ -1541,14 +1543,12 @@ public sealed class BsodForm : Form
 
     private void UpdateFonts()
     {
-        // 参照 24H2 官方截图比例（960×540）：主提示/进度约 2.52% 画面高，底部停止代码约 1.45% 画面高
-        float h = Math.Max(200, Height);
-        float mainPx = h * 0.0252f;
-        float smallPx = h * 0.0145f;
-        _fMain?.Dispose(); _fMainLatin?.Dispose(); _fSmall?.Dispose();
-        _fMain = MakePx(T.FamCjk, mainPx, FontStyle.Regular);
-        _fMainLatin = MakePx(T.FamLatin, mainPx, FontStyle.Regular);
-        _fSmall = MakePx(T.FamLatin, smallPx, FontStyle.Regular);
+        // 参照旧版蓝屏 1605×901 官方截图比例：:( 约占画面高 17%，正文约 3.6%，进度约 4.0%，小字约 1.9%
+        float s = Math.Max(0.55f, Math.Min(Height / 1080f, Width / 1920f * 1.05f));
+        _fFace = MakePx("Segoe UI Light", 180f * s, FontStyle.Regular);
+        _fMsg = MakePx("Microsoft YaHei UI", 38.5f * s, FontStyle.Regular);
+        _fProg = MakePx("Microsoft YaHei UI", 44f * s, FontStyle.Regular);
+        _fSmall = MakePx("Microsoft YaHei UI", 18f * s, FontStyle.Regular);
     }
 
     private static Font MakePx(string family, float px, FontStyle style)
@@ -1584,75 +1584,108 @@ public sealed class BsodForm : Form
         if (disposing)
         {
             _timer.Dispose();
-            _fMain?.Dispose(); _fMainLatin?.Dispose(); _fSmall?.Dispose();
+            _fFace?.Dispose(); _fMsg?.Dispose(); _fProg?.Dispose(); _fSmall?.Dispose();
         }
         base.Dispose(disposing);
     }
 
-    private string StopCodeLine()
-    {
-        if (_stopCode.Contains("0x", StringComparison.OrdinalIgnoreCase) || _stopCode.Contains('('))
-            return $"Stop code: {_stopCode}";
-        string? hex = _stopCode switch
-        {
-            "CRITICAL_PROCESS_DIED" => "0xEF",
-            "MEMORY_MANAGEMENT" => "0x1A",
-            "SYSTEM_SERVICE_EXCEPTION" => "0x3B",
-            "PAGE_FAULT_IN_NONPAGED_AREA" => "0x50",
-            "SYSTEM_THREAD_EXCEPTION_NOT_HANDLED" => "0x7E",
-            "CLOCK_WATCHDOG_TIMEOUT" => "0x101",
-            _ => null
-        };
-        return hex is null ? $"Stop code: {_stopCode}" : $"Stop code: {_stopCode} ({hex})";
-    }
+    private string StopCodeLine() => $"停止代码: {_stopCode}";
 
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        g.Clear(Color.Black);
+        g.Clear(Blue);
         g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        if (_fMain is null) UpdateFonts();
-        var fMain = _fMain!; var fLatin = _fMainLatin!; var fSmall = _fSmall!;
-
+        if (_fFace is null) UpdateFonts();
+        var fFace = _fFace!; var fMsg = _fMsg!; var fProg = _fProg!; var fSmall = _fSmall!;
         using var white = new SolidBrush(Color.White);
         using var typo = (StringFormat)StringFormat.GenericTypographic.Clone();
         typo.FormatFlags |= StringFormatFlags.NoWrap;
 
-        // 主提示：24H2 极简黑屏水平居中，中心约在画面高度 46.6%
-        string msg = "设备遇到问题，需要重启。";
-        DrawCentered(g, msg, fMain, white, Height * 0.466f, typo);
+        float left = Width * 0.107f;
 
-        // 进度：数字/西文用 Segoe UI，中文用 Microsoft YaHei UI，整体水平居中（中心约 53.5%）
-        string num = $"{(int)_progress}%";
-        float gap = Height * 0.0252f * 0.28f;
-        float total = Measure(g, num, fLatin, typo) + gap + Measure(g, "完成", fMain, typo);
-        float x = (Width - total) / 2f;
-        float cy = Height * 0.535f;
-        x = DrawRun(g, num, fLatin, white, x, cy, typo) + gap;
-        DrawRun(g, "完成", fMain, white, x, cy, typo);
+        // 悲伤表情 :( 左上角，占画面高度约 1/6
+        g.DrawString(":(", fFace, white, left, Height * 0.112f, typo);
 
-        // 底部停止代码：单行居中，中心约在画面高度 92.5%
-        string code = StopCodeLine();
-        DrawCentered(g, code, fSmall, white, Height * 0.925f, typo);
+        // 主提示（两行，与真机中文版断行一致）
+        float msgY = Height * 0.365f;
+        float msgStep = Height * 0.0535f;
+        string[] msgLines =
+        {
+            "你的设备遇到问题，需要重启。我们只收集某些",
+            "错误信息，然后为你重新启动。"
+        };
+        for (int i = 0; i < msgLines.Length; i++)
+            g.DrawString(msgLines[i], fMsg, white, left, msgY + i * msgStep, typo);
+
+        // 进度百分比
+        string prog = $"{(int)_progress}% 完成";
+        g.DrawString(prog, fProg, white, left, Height * 0.565f, typo);
+
+        // 二维码 + 小字说明
+        float qrSize = Height * 0.115f;
+        float qx = left, qy = Height * 0.652f;
+        DrawQr(g, qx, qy, qrSize);
+        float tx = qx + qrSize + qrSize * 0.14f;
+        float ty = Height * 0.648f;
+        float lineH = Height * 0.030f;
+        string[] lines =
+        {
+            $"有关此问题的详细信息和可能的解决方法，请访问 {StopUrl}",
+            "",
+            "如果致电支持人员，请向他们提供以下信息:",
+            StopCodeLine()
+        };
+        for (int i = 0; i < lines.Length; i++)
+            if (lines[i].Length > 0)
+                g.DrawString(lines[i], fSmall, white, tx, ty + i * lineH, typo);
     }
 
-    private static float Measure(Graphics g, string text, Font font, StringFormat sf) =>
-        g.MeasureString(text, font, PointF.Empty, sf).Width;
-
-    private static float DrawRun(Graphics g, string text, Font font, Brush brush, float x, float cy, StringFormat sf)
+    private static void DrawQr(Graphics g, float x, float y, float size)
     {
-        var sz = g.MeasureString(text, font, PointF.Empty, sf);
-        float w = sz.Width;
-        if (text.Length > 0)
-            g.DrawString(text, font, brush, x, cy - sz.Height / 2f, sf);
-        return x + w;
-    }
-
-    private void DrawCentered(Graphics g, string text, Font font, Brush brush, float cy, StringFormat sf)
-    {
-        var sz = g.MeasureString(text, font, PointF.Empty, sf);
-        g.DrawString(text, font, brush, (Width - sz.Width) / 2f, cy - sz.Height / 2f, sf);
+        var oldS = g.SmoothingMode;
+        g.SmoothingMode = SmoothingMode.None;
+        using (var bg = new SolidBrush(Color.White)) g.FillRectangle(bg, x, y, size, size);
+        int n = 33; // Version 4 尺寸，贴近真机 QR 密度
+        float quiet = size * 0.055f;
+        float cell = (size - quiet * 2) / n;
+        bool[,] m = new bool[n, n];
+        uint seed = 0x9E3779B9u;
+        for (int r = 0; r < n; r++)
+            for (int c = 0; c < n; c++)
+            {
+                seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5;
+                m[r, c] = (seed & 1) == 1;
+            }
+        void Finder(int ox, int oy)
+        {
+            for (int r = -1; r <= 7; r++)
+                for (int c = -1; c <= 7; c++)
+                {
+                    int rr = oy + r, cc = ox + c;
+                    if (rr < 0 || cc < 0 || rr >= n || cc >= n) continue;
+                    bool outer = r >= 0 && r <= 6 && c >= 0 && c <= 6 && (r == 0 || r == 6 || c == 0 || c == 6);
+                    bool inner = r >= 2 && r <= 4 && c >= 2 && c <= 4;
+                    m[rr, cc] = outer || inner;
+                }
+        }
+        void Alignment(int cx, int cy)
+        {
+            for (int r = -2; r <= 2; r++)
+                for (int c = -2; c <= 2; c++)
+                    m[cy + r, cx + c] = Math.Abs(r) == 2 || Math.Abs(c) == 2 || (r == 0 && c == 0);
+        }
+        Finder(0, 0); Finder(n - 7, 0); Finder(0, n - 7);
+        Alignment(n - 7, n - 7);
+        for (int i = 8; i < n - 8; i++) { m[6, i] = i % 2 == 0; m[i, 6] = i % 2 == 0; }
+        using (var b = new SolidBrush(Blue))
+        {
+            for (int r = 0; r < n; r++)
+                for (int c = 0; c < n; c++)
+                    if (m[r, c]) g.FillRectangle(b, x + quiet + c * cell, y + quiet + r * cell, cell + 0.6f, cell + 0.6f);
+        }
+        g.SmoothingMode = oldS;
     }
 }
 

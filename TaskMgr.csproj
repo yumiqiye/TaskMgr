@@ -11,9 +11,9 @@
     <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
-    <Version>1.0.28</Version>
-    <FileVersion>1.0.28.0</FileVersion>
-    <AssemblyVersion>1.0.28.0</AssemblyVersion>
+    <Version>1.0.29</Version>
+    <FileVersion>1.0.29.0</FileVersion>
+    <AssemblyVersion>1.0.29.0</AssemblyVersion>
     <Company>zhaoyuxing</Company>
     <Authors>yumiqiye</Authors>
     <Product>任务管理器</Product>
