@@ -13,8 +13,12 @@ public class MainForm : Form
 {
     private readonly Profile _p;
     private readonly PerfPage _page;
+    private readonly ProcessPage _procPage;
     private readonly ChromeLayer _chrome;
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 1000 };
+    private int _activeNav = 2;
+    internal bool BsodOpen;
+    internal int ActiveNav => _activeNav;
 
     private Image? _icoApp;
     private Font _fTitle = null!, _fRun = null!, _fHeader = null!;
@@ -64,6 +68,7 @@ public class MainForm : Form
     // ProcessesPage.xaml: RunNewTask=EFDA；WinUI 模板默认：菜单 E700、设置 E713。
     private const string GMenu = "\uE700", GProc = "\uECAA", GPerf = "\uE9D9", GHist = "\uE81C", GStart = "\uEC4A",
         GUsers = "\uE716", GDetails = "\uE8FD", GServices = "\uEA86", GSettings = "\uE713", GRun = "\uEFDA";
+    private const string GEnd = "\uE733", GEff = "\uF1E8";
 
     [DllImport("user32.dll")] private static extern bool RegisterHotKey(IntPtr h, int id, int mods, int vk);
     [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr h, int id);
@@ -115,14 +120,19 @@ public class MainForm : Form
 
         InitFonts();
 
+        _activeNav = _restoreUi && AppSettings.LastPage == "proc" ? 1 : 2;
         _page = new PerfPage(_p) { Location = new Point(T.P(48), T.P(99)), Size = new Size(Width - T.P(48), Height - T.P(99)), Host = this };
         _page.ViewStateChanged += OnPageViewStateChanged;
+        _procPage = new ProcessPage(_p) { Location = new Point(T.P(48), T.P(99)), Size = new Size(Width - T.P(48), Height - T.P(99)), Host = this };
+        _page.Visible = _activeNav != 1;
+        _procPage.Visible = _activeNav == 1;
         Controls.Add(_page);
+        Controls.Add(_procPage);
         _chrome = new ChromeLayer(this) { Dock = DockStyle.Fill };
         Controls.Add(_chrome);
-        _page.BringToFront();
+        if (_activeNav == 1) _procPage.BringToFront(); else _page.BringToFront();
 
-        _timer.Tick += (_, _) => { SyncUptime(); _page.Tick(); };
+        _timer.Tick += (_, _) => { SyncUptime(); _page.Tick(); _procPage.Tick(); };
         _timer.Start();
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
     }
@@ -194,6 +204,7 @@ public class MainForm : Form
                 AppSettings.WindowScale = T.Scale;
                 AppSettings.LastDevice = _page.CurrentDeviceKey;
                 AppSettings.LastCpuView = _page.CurrentCpuViewFlags;
+                AppSettings.LastPage = _activeNav == 1 ? "proc" : "perf";
                 AppSettings.LastExitUtcTicks = DateTime.UtcNow.Ticks;
                 ProfileStore.Save(_p);
                 AppSettings.Save();
@@ -249,6 +260,7 @@ public class MainForm : Form
             UpdateDwmAttributes();
             _page?.Reload();
             _page?.Invalidate();
+            _procPage?.Invalidate();
             _chrome?.Invalidate();
             Invalidate(true);
         }
@@ -266,6 +278,7 @@ public class MainForm : Form
             UpdateDwmAttributes();
             _page?.Reload();
             _page?.Invalidate();
+            _procPage?.Invalidate();
             LayoutPage();
             _chrome?.Invalidate();
             Invalidate(true);
@@ -283,6 +296,7 @@ public class MainForm : Form
             SetupTray();
             _page.RestoreView(AppSettings.LastDevice, AppSettings.LastCpuView);
         }
+        if (_activeNav == 1) _procPage.Focus();
     }
 
     private void OnPageViewStateChanged()
@@ -365,6 +379,7 @@ public class MainForm : Form
         BackColor = T.Bg;
         UpdateDwmAttributes();
         if (_page != null) { _page.Reload(); _page.Invalidate(); }
+        _procPage?.Invalidate();
         LayoutPage();
         _chrome?.Invalidate();
         Invalidate(true);
@@ -429,6 +444,7 @@ public class MainForm : Form
     {
         key = LoadScenarios.Normalize(key);
         _page.ApplyScenario(key);
+        _procPage?.ReloadProfile();
         PersistProfile();
     }
 
@@ -460,6 +476,7 @@ public class MainForm : Form
             ClientSize = new Size(want.Width - (ClientSize.Width - want.Width), want.Height - (ClientSize.Height - want.Height));
         LayoutPage();
         if (_page != null) _page.Relayout();
+        _procPage?.Relayout();
         _chrome?.Invalidate();
         Invalidate(true);
     }
@@ -488,8 +505,14 @@ public class MainForm : Form
     {
         if (_page == null) return;
         int l = T.P(48), t = T.P(99);
+        var sz = new Size(Math.Max(0, Width - l), Math.Max(0, Height - t));
         _page.Location = new Point(l, t);
-        _page.Size = new Size(Math.Max(0, Width - l), Math.Max(0, Height - t));
+        _page.Size = sz;
+        if (_procPage != null)
+        {
+            _procPage.Location = new Point(l, t);
+            _procPage.Size = sz;
+        }
     }
 
     // 标题栏文字 / “性能”页头 / “运行新任务” 按真机 24H2 截图核对：
@@ -523,6 +546,7 @@ public class MainForm : Form
             MinimumSize = new Size(T.P(760), T.P(480));
             LayoutPage();
             _page?.Relayout();
+            _procPage?.Relayout();
         }
         UpdateDwmAttributes();
         _chrome?.Invalidate();
@@ -531,15 +555,27 @@ public class MainForm : Form
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
-        if (e.KeyCode == Keys.F2 || (e.Control && e.Shift && e.KeyCode == Keys.M)) { ShowEditor(); e.Handled = true; }
-        else if (e.Control && e.KeyCode == Keys.C && !(e.Shift || e.Alt)) { _page.CopyInfo(); e.Handled = true; }
+        if (e.KeyCode == Keys.F2 || (e.Control && e.Shift && e.KeyCode == Keys.M))
+        {
+            ShowEditor(); e.Handled = true;
+        }
+        else if (_activeNav == 2 && e.Control && e.KeyCode == Keys.C && !(e.Shift || e.Alt))
+        {
+            _page.CopyInfo(); e.Handled = true;
+        }
         base.OnKeyDown(e);
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (_activeNav == 1 && _procPage != null && _procPage.HandleKey(keyData)) return true;
+        return base.ProcessCmdKey(ref msg, keyData);
     }
 
     private void ShowEditor()
     {
-        // 全局热键（Ctrl+Alt+M）在模态编辑窗打开期间仍会送到主窗口，防止叠开第二个编辑窗
-        if (_editorOpen) return;
+        // 全局热键（Ctrl+Alt+M）在模态编辑窗/假蓝屏期间仍会送到主窗口，防止叠开
+        if (_editorOpen || BsodOpen) return;
         _editorOpen = true;
         float prevScale = T.Scale;
         SyncUptime();
@@ -560,6 +596,7 @@ public class MainForm : Form
             // 取消/关闭时 _p 已在 OnFormClosed 里还原；编辑期间可能因切主题触发了 Reload（主页面曾按临时数据重建），
             // 这里统一按最终 _p 重新 Reload，保证主页面设备列表与配置一致。
             _page.Reload();
+            _procPage?.ReloadProfile();
         }
         finally
         {
@@ -570,6 +607,7 @@ public class MainForm : Form
                 UpdateDwmAttributes();
                 _chrome?.Invalidate();
                 _page?.Invalidate();
+                _procPage?.Invalidate();
             }
         }
     }
@@ -634,12 +672,16 @@ public class MainForm : Form
         for (int i = 0; i < icons.Length; i++)
         {
             int cy = NavCenters[i];
-            if (i == 2)
+            if (i == _activeNav)
             {
                 int py = T.P(cy - 18);
                 FillRound(g, new Rectangle(T.P(4), py, T.P(40), T.P(36)), T.Pill, T.P(4));
                 using var br2 = new SolidBrush(T.Accent);
                 g.FillRectangle(br2, new Rectangle(T.P(4), py + T.P(4), T.P(2), T.P(28)));
+            }
+            else if (_hot == 10 + i)
+            {
+                FillRound(g, new Rectangle(T.P(4), T.P(cy - 18), T.P(40), T.P(36)), T.HoverRow, T.P(4));
             }
             DrawGlyph(g, icons[i], 24f, cy, 16f, T.Text);
         }
@@ -648,6 +690,18 @@ public class MainForm : Form
         DrawGlyph(g, GSettings, 24f, gy, 16f, T.Text);
 
         // 内容区头：白色卡片已按圆角路径填充（见上），这里只画页头文字与按钮
+        if (_activeNav == 1) DrawProcHeader(g, hy); else DrawPerfHeader(g, hy);
+
+        using (var pen = new Pen(T.HeaderLine, 1))
+            g.DrawLine(pen, RailW, TitleH + HeaderH - 1, Width, TitleH + HeaderH - 1);
+
+        // 外框
+        using (var pen = new Pen(T.WindowBorder, 1))
+            g.DrawRectangle(pen, new Rectangle(0, 0, Width - 1, Height - 1));
+    }
+
+    private void DrawPerfHeader(Graphics g, int hy)
+    {
         DrawText(g, "性能", _fHeader, T.Text, T.P(62), hy + T.P(20));
 
         // 运行新任务（右对齐：图标 + 文字 + 竖线 + 三点）
@@ -673,16 +727,112 @@ public class MainForm : Form
                 g.FillEllipse(br, cx - rDot, cyDots - rDot, rDot * 2f, rDot * 2f);
             }
         }
+    }
 
-        using (var pen = new Pen(T.HeaderLine, 1))
-            g.DrawLine(pen, RailW, TitleH + HeaderH - 1, Width, TitleH + HeaderH - 1);
+    private void DrawProcHeader(Graphics g, int hy)
+    {
+        DrawText(g, "进程", _fHeader, T.Text, T.P(62), hy + T.P(20));
+        bool sel = _procPage.HasSelection;
+        DrawCmdButton(g, ProcRunRect, GRun, "运行新任务", true, _hot == 200);
+        DrawCmdButton(g, ProcEndRect, GEnd, "结束任务", sel, _hot == 201);
+        DrawCmdButton(g, ProcEffRect, GEff, "效率模式", sel, _hot == 202);
+        var dr = ProcDotsRect;
+        if (_hot == 203) FillRound(g, dr, T.HoverRow, T.P(4));
+        using (var br = new SolidBrush(T.Text))
+        {
+            float cyDots = dr.Top + dr.Height / 2f;
+            float rDot = T.Q(1.5f);
+            float cx0 = dr.Left + dr.Width / 2f;
+            for (int i = -1; i <= 1; i++)
+            {
+                float cx = cx0 + i * T.Q(6.4f);
+                g.FillEllipse(br, cx - rDot, cyDots - rDot, rDot * 2f, rDot * 2f);
+            }
+        }
+    }
 
-        // 外框
-        using (var pen = new Pen(T.WindowBorder, 1))
-            g.DrawRectangle(pen, new Rectangle(0, 0, Width - 1, Height - 1));
+    private void DrawCmdButton(Graphics g, Rectangle r, string glyph, string text, bool enabled, bool hot)
+    {
+        if (enabled && hot) FillRound(g, r, T.HoverRow, T.P(4));
+        Color fg = enabled ? T.Text : T.MenuDisabled;
+        DrawGlyph(g, glyph, (r.Left + T.P(18)) / T.Scale, (r.Top + r.Height / 2f) / T.Scale, 15f, fg);
+        DrawText(g, text, _fRun, fg, r.Left + T.P(32), r.Top + T.P(13));
+    }
+
+    // 进程页页头命令按钮矩形（像素坐标）
+    internal Rectangle ProcDotsRect
+    {
+        get
+        {
+            int w = T.P(38), h = T.P(42);
+            return new Rectangle(Width - T.P(10) - w, TitleH + T.P(4), w, h);
+        }
+    }
+    internal Rectangle ProcEffRect
+    {
+        get { var d = ProcDotsRect; int w = T.P(112); return new Rectangle(d.Left - T.P(4) - w, d.Top, w, d.Height); }
+    }
+    internal Rectangle ProcEndRect
+    {
+        get { var e = ProcEffRect; int w = T.P(96); return new Rectangle(e.Left - T.P(4) - w, e.Top, w, e.Height); }
+    }
+    internal Rectangle ProcRunRect
+    {
+        get { var e = ProcEndRect; int w = T.P(126); return new Rectangle(e.Left - T.P(4) - w, e.Top, w, e.Height); }
     }
 
     internal void SetHover(int v) { if (_hover != v) { _hover = v; _chrome.Invalidate(); } }
+
+    internal void RefreshChrome() => _chrome?.Invalidate();
+
+    internal void SwitchPage(int navIndex)
+    {
+        if (navIndex != 1 && navIndex != 2) return;
+        if (_activeNav == navIndex) return;
+        _activeNav = navIndex;
+        bool proc = navIndex == 1;
+        _page.Visible = !proc;
+        _procPage.Visible = proc;
+        if (proc) _procPage.BringToFront(); else _page.BringToFront();
+        if (proc) { _procPage.Relayout(); _procPage.Tick(); _procPage.Focus(); }
+        else { this.Focus(); }
+        if (_restoreUi) { AppSettings.LastPage = proc ? "proc" : "perf"; AppSettings.Save(); }
+        _chrome?.Invalidate();
+        Invalidate(true);
+    }
+
+    private int NavIndexAt(Point p)
+    {
+        if (p.X < 0 || p.X >= RailW || p.Y < TitleH || p.Y >= Height - T.P(48)) return -1;
+        var centers = NavCenters;
+        for (int i = 0; i < centers.Length; i++)
+        {
+            int cy = centers[i];
+            if (new Rectangle(T.P(4), T.P(cy - 18), T.P(40), T.P(36)).Contains(p)) return i;
+        }
+        return -1;
+    }
+
+    private int ProcCommandAt(Point p)
+    {
+        if (_activeNav != 1) return 0;
+        if (ProcRunRect.Contains(p)) return 200;
+        if (ProcEndRect.Contains(p)) return 201;
+        if (ProcEffRect.Contains(p)) return 202;
+        if (ProcDotsRect.Contains(p)) return 203;
+        return 0;
+    }
+
+    private void RunProcCommand(int cmd)
+    {
+        switch (cmd)
+        {
+            case 200: _procPage.ShowNewTaskDialog(this); break;
+            case 201: if (_procPage.HasSelection) _procPage.EndSelectedTask(); break;
+            case 202: if (_procPage.HasSelection) _procPage.ToggleEfficiencySelected(); break;
+            case 203: _procPage.ShowViewMenu(PointToScreen(new Point(ProcDotsRect.Left, ProcDotsRect.Bottom + T.P(2)))); break;
+        }
+    }
 
     private void DrawCaption(Graphics g, int i, string glyph)
     {
@@ -903,8 +1053,7 @@ public class MainForm : Form
         {
             _edge = 0;
             _chrome.Cursor = Cursors.Default;
-            int nh0 = 0;
-            if (nh0 != _hot) { _hot = nh0; _chrome.Invalidate(); }
+            if (_hot != 0) { _hot = 0; _chrome.Invalidate(); }
             SetHover(h);
             return;
         }
@@ -918,9 +1067,22 @@ public class MainForm : Form
             return;
         }
         _chrome.Cursor = Cursors.Default;
-        int nh = GearRect.Contains(e.Location) ? 100 : 0;
-        if (nh != _hot) { _hot = nh; _chrome.Invalidate(); }
         SetHover(-1);
+
+        int cmd = ProcCommandAt(e.Location);
+        if ((cmd == 201 || cmd == 202) && !_procPage.HasSelection) cmd = 0;
+        if (cmd != 0) { if (_hot != cmd) { _hot = cmd; _chrome.Invalidate(); } return; }
+
+        int nav = NavIndexAt(e.Location);
+        if (nav == 1 || nav == 2)
+        {
+            int nh = 10 + nav;
+            if (_hot != nh) { _hot = nh; _chrome.Invalidate(); }
+            return;
+        }
+
+        int nh0 = GearRect.Contains(e.Location) ? 100 : 0;
+        if (nh0 != _hot) { _hot = nh0; _chrome.Invalidate(); }
     }
 
     internal void ChromeLeave()
@@ -961,6 +1123,16 @@ public class MainForm : Form
             OpenSettingsMenu(PointToScreen(new Point(GearRect.Right, GearRect.Top + T.P(8))));
             return;
         }
+        int cmd = ProcCommandAt(e.Location);
+        if (cmd != 0)
+        {
+            if ((cmd == 201 || cmd == 202) && !_procPage.HasSelection) return;
+            RunProcCommand(cmd);
+            return;
+        }
+        int nav = NavIndexAt(e.Location);
+        if (nav == 1 || nav == 2) { SwitchPage(nav); return; }
+        if (nav >= 0) return;
         if (e.Y < TitleH)
         {
             var scr = PointToScreen(e.Location);

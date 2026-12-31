@@ -1,0 +1,1462 @@
+// TaskMgr — 仿 Windows 11 任务管理器（进程页 + 假蓝屏）
+// Copyright (c) 2026 yumiqiye
+// SPDX-License-Identifier: MIT
+
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Text;
+
+namespace TaskMgr;
+
+internal sealed class ProcEntry
+{
+    public string Name = "";
+    public string Group = "bg";           // app / bg / win
+    public string IconKey = "generic";
+    public string Glyph = "";
+    public Color FallbackColor = Color.FromArgb(92, 110, 132);
+    public string StopCode = "CRITICAL_PROCESS_DIED";
+    public double CpuWeight, MemWeight, DiskWeight, NetWeight, GpuWeight;
+    public double Cpu, MemMb, DiskMbps, NetMbps, GpuPct;
+    public double JWc, JWm, JWd, JWn, JWg;
+    public bool Critical, Efficiency, Paused, Expanded;
+    public int Pid;
+    public double ChildShare;
+    public ProcEntry? Parent;
+    public readonly List<ProcEntry> Children = new();
+}
+
+// Windows 11“进程”页：按类型分组、热力图资源列、排序、展开应用、结束任务/效率模式，
+// 结束核心进程（如 DCOM 服务器进程启动器）时进入全屏假蓝屏。
+public sealed class ProcessPage : Control
+{
+    private const int HeaderHDip = 46;
+    private const float GroupHDip = 34f;
+    private const float RowHDip = 32f;
+    private const float IndentDip = 18f;
+
+    private readonly Profile _p;
+    private readonly List<ProcEntry> _entries = new();
+    private readonly List<VisRow> _rows = new();
+    private readonly Dictionary<string, Image?> _icons = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Random _rnd = new();
+
+    private ProcEntry? _selected, _hover;
+    private int _sortCol;                 // 0 名称 1 状态 2 CPU 3 内存 4 磁盘 5 网络 6 GPU
+    private bool _sortAsc = true;
+    private bool _groupByType = true;
+    private float _scroll;
+    private float _contentH;
+    private bool _dragThumb;
+    private float _dragThumbOffset;
+    private int _tick;
+
+    private double _cpuCur, _memCur, _diskPctCur, _diskMbpsTotal, _netPctCur, _netMbpsTotal, _gpuCur;
+    private double _memPctCur;
+    private bool _hasBase;
+
+    private Font _fRow = null!, _fNum = null!, _fGroup = null!, _fHeadVal = null!, _fHeadCap = null!, _fFallback = null!;
+    private bool _fontsBuilt;
+
+    internal MainForm? Host;
+
+    private sealed class VisRow
+    {
+        public bool Header;
+        public string Title = "";
+        public ProcEntry? Entry;
+        public int Depth;
+        public float Y, H;
+    }
+
+    private sealed class Cols
+    {
+        public float NameW, StatusW, CpuW, MemW, DiskW, NetW, GpuW;
+        public float TotalW => NameW + StatusW + CpuW + MemW + DiskW + NetW + GpuW;
+        public bool ShowStatus => StatusW > 1f;
+    }
+
+    public ProcessPage(Profile p)
+    {
+        _p = p;
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                 ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
+        TabStop = true;
+        BackColor = T.Card;
+        EnsureFonts();
+        BuildEntries();
+        UpdateValues(true);
+        RebuildRows();
+    }
+
+    internal bool HasSelection => _selected != null;
+    internal string SelectedName => _selected?.Name ?? "";
+
+    public void ReloadProfile()
+    {
+        BuildEntries();
+        UpdateValues(true);
+        RebuildRows();
+        Host?.RefreshChrome();
+        Invalidate();
+    }
+
+    public void Relayout()
+    {
+        ClampScroll();
+        Invalidate();
+    }
+
+    private void EnsureFonts()
+    {
+        if (_fontsBuilt) return;
+        _fontsBuilt = true;
+        _fRow = T.Make(T.FamCjk, 12f);
+        _fNum = T.Make(T.FamLatin, 12f);
+        _fGroup = T.Make(T.FamCjk, 13.5f, FontStyle.Bold);
+        _fHeadVal = T.Make(T.FamLatinSemi, 14.5f);
+        _fHeadCap = T.Make(T.FamCjk, 10.5f);
+        _fFallback = T.Make(T.FamLatinSemi, 7f);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            foreach (var img in _icons.Values) { try { img?.Dispose(); } catch { } }
+            _icons.Clear();
+            _fRow?.Dispose(); _fNum?.Dispose(); _fGroup?.Dispose();
+            _fHeadVal?.Dispose(); _fHeadCap?.Dispose(); _fFallback?.Dispose();
+        }
+        base.Dispose(disposing);
+    }
+
+    // ---------------- 进程数据 ----------------
+    private static Color C(int r, int g, int b) => Color.FromArgb(r, g, b);
+
+    private bool IsServerProfile()
+    {
+        string cpu = ((_p.Cpu?.Name ?? "") + " " + (_p.Processor ?? "")).ToUpperInvariant();
+        return (_p.Mem?.TotalGb ?? 0) >= 256 || cpu.Contains("EPYC") || cpu.Contains("XEON");
+    }
+
+    private ProcEntry Add(string group, string name, string iconKey, double cpuW, double memW,
+        double diskW, double netW, double gpuW, Color color, string glyph = "", bool critical = false, string stopCode = "CRITICAL_PROCESS_DIED")
+    {
+        var e = new ProcEntry
+        {
+            Name = name, Group = group, IconKey = iconKey, FallbackColor = color, Glyph = glyph,
+            CpuWeight = cpuW, MemWeight = memW, DiskWeight = diskW, NetWeight = netW, GpuWeight = gpuW,
+            Critical = critical, StopCode = stopCode, Pid = _rnd.Next(600, 48000)
+        };
+        _entries.Add(e);
+        return e;
+    }
+
+    private void AddChild(ProcEntry p, string name, double share)
+    {
+        var c = new ProcEntry
+        {
+            Name = name, Group = p.Group, IconKey = p.IconKey, FallbackColor = p.FallbackColor, Glyph = p.Glyph,
+            Parent = p, ChildShare = share, Pid = _rnd.Next(600, 48000)
+        };
+        p.Children.Add(c);
+    }
+
+    private void BuildEntries()
+    {
+        _entries.Clear();
+        _selected = null; _hover = null;
+        _scroll = 0;
+        bool server = IsServerProfile();
+        string gpu = (_p.Gpus != null && _p.Gpus.Count > 0 ? _p.Gpus[0].Name : "").ToUpperInvariant();
+        bool nv = gpu.Contains("NVIDIA") || gpu.Contains("RTX") || gpu.Contains("GTX") || gpu.Contains("QUADRO");
+        bool amd = gpu.Contains("AMD") || gpu.Contains("RADEON");
+        int cores = _p.Cpu?.Cores ?? 8;
+        double totalGb = _p.Mem?.TotalGb ?? 32;
+
+        if (server)
+        {
+            var edge = Add("app", "Microsoft Edge (5)", "edge", 0.5, 1.8, 0.5, 1.2, 0.5, C(0, 120, 212), "e");
+            AddChild(edge, "Microsoft Edge", 0.45); AddChild(edge, "Microsoft Edge (2)", 0.30); AddChild(edge, "Microsoft Edge (3)", 0.25);
+            Add("app", "文件资源管理器", "explorer", 0.2, 1.0, 0.4, 0.2, 0.1, C(245, 190, 64), "\uE8B7");
+            Add("app", "任务管理器", "taskmgr", 0.8, 0.4, 0.3, 0, 0.1, C(0, 120, 212), "\uE9D9");
+            Add("app", "Windows Terminal", "terminal", 0.2, 0.35, 0.1, 0, 0, C(30, 30, 30), ">_");
+            Add("app", "SQL Server Management Studio", "sql", 0.3, 2.8, 0.2, 0.1, 0, C(169, 29, 34), "SQL");
+            Add("app", "Docker Desktop", "docker", 0.6, 4.5, 0.3, 0.3, 0.1, C(13, 183, 237), "D");
+            Add("app", "事件查看器", "generic", 0.1, 0.7, 0.1, 0, 0, C(70, 110, 150), "\uE7BA");
+            Add("app", "性能监视器", "generic", 0.2, 0.5, 0.1, 0, 0, C(38, 140, 92), "\uE9D9");
+        }
+        else
+        {
+            var edge = Add("app", "Microsoft Edge (17)", "edge", 1.7, 3.4, 0.9, 2.2, 1.0, C(0, 120, 212), "e");
+            AddChild(edge, "Microsoft Edge", 0.42); AddChild(edge, "Microsoft Edge (2)", 0.33); AddChild(edge, "Microsoft Edge (3)", 0.25);
+            edge.Efficiency = true;
+            Add("app", "文件资源管理器", "explorer", 0.4, 1.5, 0.6, 0.2, 0.2, C(245, 190, 64), "\uE8B7");
+            Add("app", "任务管理器", "taskmgr", 1.0, 0.6, 0.4, 0, 0.1, C(0, 120, 212), "\uE9D9");
+            var code = Add("app", "Visual Studio Code (5)", "vscode", 0.8, 5.6, 0.3, 0.1, 0.1, C(0, 122, 204), "VS");
+            AddChild(code, "Visual Studio Code", 0.62); AddChild(code, "Visual Studio Code (2)", 0.38);
+            Add("app", "Steam", "steam", 0.4, 3.8, 0.2, 1.0, 0.3, C(23, 38, 56), "S");
+            Add("app", "微信", "wechat", 0.4, 2.8, 0.2, 0.6, 0.1, C(7, 193, 96), "微");
+            Add("app", "OBS Studio", "obs", 0.5, 2.3, 0.1, 0.4, 0.8, C(25, 25, 28), "O");
+            Add("app", "Windows Terminal", "terminal", 0.1, 0.45, 0.1, 0, 0, C(30, 30, 30), ">_");
+            if (cores >= 16 || totalGb >= 64 || (_p.Gpus?.Count > 0 && _p.Gpus[0].MemGb >= 16))
+                Add("app", "Adobe Premiere Pro 2025", "premiere", 1.5, 9.0, 0.7, 0.1, 1.7, C(46, 10, 87), "Pr");
+        }
+
+        // ---- 后台进程 ----
+        Add("bg", "Antimalware Service Executable", "generic", 0.35, 1.1, 0.3, 0, 0, C(48, 116, 188));
+        Add("bg", "Application Frame Host", "generic", 0, 0.22, 0, 0, 0, C(64, 130, 190));
+        Add("bg", "Background Task Host", "generic", 0, 0.12, 0, 0, 0, C(64, 130, 190));
+        Add("bg", "COM Surrogate", "generic", 0, 0.18, 0, 0, 0, C(64, 130, 190));
+        Add("bg", "CTF Loader", "generic", 0, 0.12, 0, 0, 0, C(64, 130, 190));
+        Add("bg", "Desktop Window Manager", "generic", 0.35, 0.55, 0.1, 0, 1.15, C(40, 110, 180));
+        Add("bg", "Microsoft Text Input Application", "generic", 0, 0.12, 0, 0, 0, C(64, 130, 190));
+        Add("bg", "Runtime Broker", "generic", 0, 0.16, 0, 0, 0, C(64, 130, 190));
+        Add("bg", "Security Health Service", "generic", 0.05, 0.34, 0, 0, 0, C(0, 120, 212));
+        Add("bg", "Shell Infrastructure Host", "generic", 0.1, 0.48, 0.1, 0, 0.15, C(60, 120, 180));
+        Add("bg", "Start", "generic", 0, 0.24, 0, 0, 0, C(64, 130, 190));
+        Add("bg", "Search", "generic", 0.25, 0.86, 0.5, 0, 0, C(64, 130, 190));
+        Add("bg", "SystemSettings", "generic", 0, 0.26, 0, 0, 0, C(64, 130, 190));
+        Add("bg", "Task Host Window", "generic", 0, 0.12, 0, 0, 0, C(64, 130, 190));
+        Add("bg", "Userinit", "generic", 0, 0.06, 0, 0, 0, C(64, 130, 190));
+        Add("bg", "Windows Audio", "generic", 0.05, 0.14, 0, 0, 0, C(64, 130, 190));
+        Add("bg", "Windows Audio Device Graph Isolation", "generic", 0.2, 0.26, 0, 0, 0, C(64, 130, 190));
+        Add("bg", "Windows Problem Reporting", "generic", 0, 0.2, 0.1, 0, 0, C(64, 130, 190));
+        Add("bg", "WMI Provider Host", "generic", 0.2, 0.22, 0.1, 0, 0, C(64, 130, 190));
+        Add("bg", "Print Spooler", "generic", 0, 0.12, 0, 0, 0, C(64, 130, 190));
+        Add("bg", "Spooler SubSystem App", "generic", 0, 0.1, 0, 0, 0, C(64, 130, 190));
+        Add("bg", "Microsoft IME", "generic", 0, 0.12, 0, 0, 0, C(64, 130, 190));
+        Add("bg", "RtkAudUService64", "generic", 0, 0.12, 0, 0, 0, C(64, 130, 190));
+        Add("bg", "Realtek Audio Console", "generic", 0, 0.14, 0, 0, 0, C(64, 130, 190));
+        Add("bg", "OneDrive", "generic", 0.1, 0.42, 0.1, 0.1, 0, C(0, 120, 212), "\uE753");
+        Add("bg", "Microsoft Edge Update", "generic", 0, 0.1, 0, 0, 0, C(64, 130, 190));
+        Add("bg", "Microsoft Edge Update (32 位)", "generic", 0, 0.06, 0, 0, 0, C(64, 130, 190));
+        Add("bg", "Xbox Game Bar", "generic", 0.1, 0.24, 0, 0, 0.1, C(16, 124, 16));
+        Add("bg", "Xbox Game Bar Widgets", "generic", 0, 0.12, 0, 0, 0, C(16, 124, 16));
+        Add("bg", "Windows Security notification icon", "generic", 0, 0.1, 0, 0, 0, C(0, 120, 212));
+        Add("bg", "服务主机: SysMain", "generic", 0.2, 1.2, 0.5, 0, 0, C(64, 130, 190));
+        if (nv)
+        {
+            Add("bg", "NVIDIA Container", "generic", 0.05, 0.24, 0, 0, 0, C(118, 185, 0), "N");
+            Add("bg", "NVIDIA Display Container LS", "generic", 0, 0.22, 0, 0, 0, C(118, 185, 0), "N");
+            Add("bg", "NVIDIA Share", "generic", 0, 0.2, 0, 0, 0.15, C(118, 185, 0), "N");
+        }
+        if (amd)
+        {
+            Add("bg", "AMD External Events Utility", "generic", 0, 0.18, 0, 0, 0, C(237, 28, 36), "A");
+            Add("bg", "AMD Software: Adrenalin Edition", "generic", 0, 0.36, 0, 0, 0.1, C(237, 28, 36), "A");
+        }
+        if (!server)
+        {
+            Add("bg", "ArmouryCrate.Service", "generic", 0.05, 0.42, 0.1, 0, 0, C(49, 67, 91), "A");
+            Add("bg", "ArmouryCrate.UserSessionHelper", "generic", 0, 0.14, 0, 0, 0, C(49, 67, 91), "A");
+            Add("bg", "LightingService", "generic", 0, 0.12, 0, 0, 0, C(49, 67, 91), "L");
+            Add("bg", "Wallpaper Engine", "generic", 0.35, 0.62, 0.1, 0, 0.45, C(33, 93, 110), "W");
+            Add("bg", "Everything", "generic", 0, 0.15, 0, 0, 0, C(230, 126, 34), "E");
+            Add("bg", "Steam Client Service", "generic", 0, 0.13, 0, 0, 0, C(23, 38, 56), "S");
+            Add("bg", "WeChatAppEx", "generic", 0, 0.4, 0, 0, 0.05, C(7, 193, 96), "微");
+        }
+        if (server)
+        {
+            Add("bg", "SQL Server Windows NT - 64 Bit", "sql", 0.6, 64.0, 0.8, 0, 0, C(169, 29, 34), "SQL");
+            Add("bg", "SQL Server 代理", "sql", 0, 4.0, 0.1, 0, 0, C(169, 29, 34), "SQL");
+            Add("bg", "vmmem", "docker", 0.35, 13.0, 0.2, 0, 0, C(13, 183, 237), "D");
+            Add("bg", "Docker Desktop Backend", "docker", 0.3, 3.0, 0.1, 0.2, 0, C(13, 183, 237), "D");
+            Add("bg", "Windows Admin Center", "generic", 0.1, 0.8, 0, 0.1, 0, C(0, 120, 212));
+        }
+        if (server)
+        {
+            foreach (var e in _entries.Where(x => x.Group == "bg"))
+                if (!e.Name.StartsWith("SQL Server Windows") && e.Name != "vmmem" && e.Name != "Docker Desktop Backend")
+                    e.MemWeight *= 2.0;
+        }
+
+        // ---- Windows 进程 ----
+        Add("win", "系统", "generic", 0.55, 0.55, 0.5, 0.15, 0, C(58, 108, 168), "", true);
+        Add("win", "系统中断", "generic", 0.25, 0.05, 0, 0, 0, C(58, 108, 168), "", true);
+        Add("win", "内存压缩", "generic", 0.2, 0.35, 0, 0, 0, C(58, 108, 168));
+        Add("win", "服务主机: DCOM 服务器进程启动器", "generic", 0.1, 0.36, 0, 0, 0, C(64, 130, 190), "", true);
+        Add("win", "服务主机: 本地会话管理器", "generic", 0, 0.24, 0, 0, 0, C(64, 130, 190));
+        Add("win", "服务主机: 本地系统", "generic", 0.1, 0.62, 0.1, 0, 0, C(64, 130, 190));
+        Add("win", "服务主机: 网络连接", "generic", 0, 0.16, 0, 0, 0, C(64, 130, 190));
+        Add("win", "服务主机: 网络列表服务", "generic", 0, 0.14, 0, 0, 0, C(64, 130, 190));
+        Add("win", "服务主机: 远程过程调用 (RPC)", "generic", 0.1, 0.3, 0, 0, 0, C(64, 130, 190));
+        Add("win", "服务主机: 安全中心", "generic", 0, 0.2, 0, 0, 0, C(64, 130, 190));
+        Add("win", "服务主机: 系统事件通知服务", "generic", 0, 0.16, 0, 0, 0, C(64, 130, 190));
+        Add("win", "服务主机: Windows 更新", "generic", 0.25, 0.46, 0.4, 0.1, 0, C(64, 130, 190));
+        Add("win", "服务主机: Windows 推送通知系统服务", "generic", 0, 0.14, 0, 0, 0, C(64, 130, 190));
+        Add("win", "服务主机: 任务计划程序", "generic", 0, 0.14, 0, 0, 0, C(64, 130, 190));
+        Add("win", "服务主机: 后台任务基础结构服务", "generic", 0, 0.12, 0, 0, 0, C(64, 130, 190));
+        Add("win", "服务主机: 设备关联基础结构服务", "generic", 0, 0.16, 0, 0, 0, C(64, 130, 190));
+        Add("win", "服务主机: 诊断策略服务", "generic", 0, 0.14, 0, 0, 0, C(64, 130, 190));
+        Add("win", "服务主机: 分布式链接跟踪客户端", "generic", 0, 0.12, 0, 0, 0, C(64, 130, 190));
+        Add("win", "服务主机: 加密服务", "generic", 0, 0.16, 0, 0, 0, C(64, 130, 190));
+        Add("win", "服务主机: 用户配置文件服务", "generic", 0, 0.14, 0, 0, 0, C(64, 130, 190));
+        Add("win", "服务主机: 即插即用", "generic", 0, 0.18, 0, 0, 0, C(64, 130, 190));
+        Add("win", "服务主机: 电源", "generic", 0, 0.16, 0, 0, 0, C(64, 130, 190));
+        Add("win", "服务主机: 组策略客户端", "generic", 0, 0.12, 0, 0, 0, C(64, 130, 190));
+        Add("win", "服务主机: Windows 时间", "generic", 0, 0.1, 0, 0, 0, C(64, 130, 190));
+        Add("win", "Windows 会话管理器", "generic", 0, 0.12, 0, 0, 0, C(58, 108, 168), "", true);
+        Add("win", "本地安全机构进程", "generic", 0.1, 0.28, 0, 0, 0, C(58, 108, 168), "", true);
+        Add("win", "服务控制管理器", "generic", 0, 0.24, 0, 0, 0, C(58, 108, 168), "", true);
+        Add("win", "Windows 启动应用程序", "generic", 0, 0.2, 0, 0, 0, C(58, 108, 168), "", true);
+        Add("win", "客户端服务器运行时进程", "generic", 0.15, 0.18, 0, 0, 0, C(58, 108, 168), "", true);
+        Add("win", "Windows 登录应用程序", "generic", 0.1, 0.22, 0, 0, 0, C(58, 108, 168), "", true);
+        if (server)
+            foreach (var e in _entries.Where(x => x.Group == "win")) e.MemWeight *= 2.2;
+    }
+
+    // ---------------- 数值模拟 ----------------
+    private double AvgCpuTarget()
+    {
+        double sum = 0; int n = 0;
+        if (_p.Cpus != null)
+            foreach (var c in _p.Cpus) { sum += (c.LoadLo + c.LoadHi) * 0.5; n++; }
+        if (n == 0) sum = (_p.CpuLoadMin + _p.CpuLoadMax) * 0.5;
+        else sum /= n;
+        return Math.Clamp(sum < 0.2 ? 2.4 : sum, 0, 100);
+    }
+
+    private double AvgDiskLoadTarget()
+    {
+        double sum = 0; int n = 0;
+        if (_p.Disks != null)
+            foreach (var d in _p.Disks) { sum += (d.LoadLo + d.LoadHi) * 0.5; n++; }
+        return n == 0 ? 2 : Math.Clamp(sum / n, 0, 100);
+    }
+
+    private double AvgDiskThroughputTargetMb()
+    {
+        double sum = 0; int n = 0;
+        if (_p.Disks != null)
+            foreach (var d in _p.Disks)
+            {
+                sum += (d.ReadLo + d.ReadHi + d.WriteLo + d.WriteHi) * 0.25 / 1024.0;
+                n++;
+            }
+        return n == 0 ? 0.3 : Math.Clamp(sum / n, 0, 4096);
+    }
+
+    private double AvgGpuTarget()
+    {
+        double sum = 0; int n = 0;
+        if (_p.Gpus != null)
+            foreach (var g in _p.Gpus) { sum += (g.LoadLo + g.LoadHi) * 0.5; n++; }
+        return n == 0 ? 0 : Math.Clamp(sum / n, 0, 100);
+    }
+
+    private double LinkMbps()
+    {
+        string s = (_p.Nets?.FirstOrDefault(n => n.Active)?.LinkSpeed ?? "1 Gbps").ToUpperInvariant();
+        try
+        {
+            if (s.Contains("GBPS") || s.Contains("GB/S")) return double.Parse(s.Split(' ')[0], System.Globalization.CultureInfo.InvariantCulture) * 1000;
+            if (s.Contains("MBPS") || s.Contains("MB/S")) return double.Parse(s.Split(' ')[0], System.Globalization.CultureInfo.InvariantCulture);
+        }
+        catch { }
+        return 1000;
+    }
+
+    private double NetTotalTarget()
+    {
+        double link = Math.Max(10, LinkMbps());
+        string sc = LoadScenarios.Normalize(_p.Scenario);
+        double mbps = sc switch
+        {
+            "download" => Math.Min(link * 0.12, 180),
+            "full" => Math.Min(link * 0.02, 25),
+            "gaming" => Math.Min(link * 0.005, 4),
+            "office" => 1.2,
+            "idle" => 0.15,
+            "render" => 0.3,
+            _ => 0.85
+        };
+        return mbps;
+    }
+
+    private double MemUsedTargetMb()
+    {
+        double totalGb = Math.Max(0.5, _p.Mem?.TotalGb ?? 32);
+        double usedGb = (_p.MemUsedMin + _p.MemUsedMax) * 0.5;
+        if (usedGb <= 0.1 || double.IsNaN(usedGb)) usedGb = _p.Mem?.UsedGb ?? totalGb * 0.4;
+        usedGb = Math.Clamp(usedGb, totalGb * 0.05, totalGb * 0.97);
+        return usedGb * 1024.0;
+    }
+
+    public void Tick()
+    {
+        if (!Visible) return;
+        _tick++;
+        UpdateValues(false);
+        if (_sortCol >= 2) RebuildRows();
+        Invalidate();
+    }
+
+    private void UpdateValues(bool first)
+    {
+        double totalMem = Math.Max(0.5, _p.Mem?.TotalGb ?? 32) * 1024.0;
+        double cpuT = AvgCpuTarget();
+        double memT = MemUsedTargetMb();
+        double diskT = AvgDiskThroughputTargetMb();
+        double diskPct = AvgDiskLoadTarget();
+        double gpuT = AvgGpuTarget();
+        double netT = NetTotalTarget();
+        double link = Math.Max(10, LinkMbps());
+        double netPct = Math.Clamp(netT / link * 100.0, 0, 100);
+
+        if (first || !_hasBase)
+        {
+            _cpuCur = cpuT; _memCur = memT; _diskMbpsTotal = diskT; _diskPctCur = diskPct;
+            _gpuCur = gpuT; _netMbpsTotal = netT; _netPctCur = netPct;
+            _hasBase = true;
+        }
+        else
+        {
+            double j = 0.985 + _rnd.NextDouble() * 0.03;
+            _cpuCur = Math.Clamp(_cpuCur * 0.62 + cpuT * 0.38 * j, 0, 100);
+            _memCur = _memCur * 0.86 + memT * 0.14;
+            _diskMbpsTotal = Math.Max(0, _diskMbpsTotal * 0.65 + diskT * 0.35 * j);
+            _diskPctCur = Math.Clamp(_diskPctCur * 0.7 + diskPct * 0.3, 0, 100);
+            _gpuCur = Math.Clamp(_gpuCur * 0.65 + gpuT * 0.35 * j, 0, 100);
+            _netMbpsTotal = Math.Max(0.02, _netMbpsTotal * 0.6 + netT * 0.4 * j);
+            _netPctCur = Math.Clamp(netT / link * 100.0, 0, 100);
+        }
+        _memPctCur = totalMem > 0 ? _memCur / totalMem * 100.0 : 0;
+
+        // 按权重把总 CPU / 内存 / 磁盘 / 网络 / GPU 分摊到顶层进程
+        double sc = 0, sm = 0, sd = 0, sn = 0, sg = 0;
+        foreach (var e in _entries)
+        {
+            e.JWc = e.CpuWeight <= 0 ? 0 : e.CpuWeight * (0.55 + _rnd.NextDouble() * 0.9);
+            e.JWm = e.MemWeight <= 0 ? 0 : e.MemWeight * (0.98 + _rnd.NextDouble() * 0.04);
+            e.JWd = e.DiskWeight <= 0 ? 0 : e.DiskWeight * (0.4 + _rnd.NextDouble() * 1.2);
+            e.JWn = e.NetWeight <= 0 ? 0 : e.NetWeight * (0.3 + _rnd.NextDouble() * 1.4);
+            e.JWg = e.GpuWeight <= 0 ? 0 : e.GpuWeight * (0.5 + _rnd.NextDouble() * 1.0);
+            sc += e.JWc; sm += e.JWm; sd += e.JWd; sn += e.JWn; sg += e.JWg;
+        }
+        double memBudget = _memCur * 0.94;
+        foreach (var e in _entries)
+        {
+            e.Cpu = e.Paused || sc <= 0 ? 0 : _cpuCur * e.JWc / sc;
+            e.MemMb = sm <= 0 ? 0 : memBudget * e.JWm / sm;
+            e.DiskMbps = sd <= 0 ? 0 : _diskMbpsTotal * e.JWd / sd;
+            e.NetMbps = sn <= 0 ? 0 : _netMbpsTotal * e.JWn / sn;
+            e.GpuPct = sg <= 0 ? 0 : _gpuCur * e.JWg / sg;
+            // 子进程只展示父进程的占比，不重复计入总和
+            foreach (var c in e.Children)
+            {
+                c.Cpu = e.Cpu * c.ChildShare;
+                c.MemMb = e.MemMb * c.ChildShare;
+                c.DiskMbps = e.DiskMbps * c.ChildShare;
+                c.NetMbps = e.NetMbps * c.ChildShare;
+                c.GpuPct = e.GpuPct * c.ChildShare;
+            }
+        }
+    }
+
+    // ---------------- 行构建 / 排序 ----------------
+    private string GroupTitle(string g) => g switch { "app" => "应用", "win" => "Windows 进程", _ => "后台进程" };
+
+    private float ViewHDip => Math.Max(1f, Height / Math.Max(0.01f, T.Scale) - HeaderHDip);
+    private float MaxScroll => Math.Max(0, _contentH - ViewHDip);
+
+    private void ClampScroll()
+    {
+        if (_scroll < 0) _scroll = 0;
+        if (_scroll > MaxScroll) _scroll = MaxScroll;
+    }
+
+    private int CompareEntries(ProcEntry a, ProcEntry b)
+    {
+        int r;
+        switch (_sortCol)
+        {
+            case 1:
+                r = (a.Paused ? 2 : a.Efficiency ? 1 : 0).CompareTo(b.Paused ? 2 : b.Efficiency ? 1 : 0);
+                break;
+            case 2: r = a.Cpu.CompareTo(b.Cpu); break;
+            case 3: r = a.MemMb.CompareTo(b.MemMb); break;
+            case 4: r = a.DiskMbps.CompareTo(b.DiskMbps); break;
+            case 5: r = a.NetMbps.CompareTo(b.NetMbps); break;
+            case 6: r = a.GpuPct.CompareTo(b.GpuPct); break;
+            default: r = StringComparer.CurrentCultureIgnoreCase.Compare(a.Name, b.Name); break;
+        }
+        if (!_sortAsc) r = -r;
+        if (r == 0) r = StringComparer.CurrentCultureIgnoreCase.Compare(a.Name, b.Name);
+        return r;
+    }
+
+    private void RebuildRows()
+    {
+        _rows.Clear();
+        float y = 0;
+        if (_groupByType)
+        {
+            foreach (string g in new[] { "app", "bg", "win" })
+            {
+                var list = _entries.Where(e => e.Group == g).ToList();
+                if (list.Count == 0) continue;
+                list.Sort(CompareEntries);
+                _rows.Add(new VisRow { Header = true, Title = $"{GroupTitle(g)} ({list.Count})", Y = y, H = GroupHDip });
+                y += GroupHDip;
+                foreach (var e in list) AddEntryRows(e, 0, ref y);
+            }
+        }
+        else
+        {
+            var list = _entries.ToList();
+            list.Sort(CompareEntries);
+            foreach (var e in list) AddEntryRows(e, 0, ref y);
+        }
+        _contentH = y;
+        ClampScroll();
+    }
+
+    private void AddEntryRows(ProcEntry e, int depth, ref float y)
+    {
+        _rows.Add(new VisRow { Entry = e, Depth = depth, Y = y, H = RowHDip });
+        y += RowHDip;
+        if (e.Expanded && e.Children.Count > 0)
+            foreach (var c in e.Children) AddEntryRows(c, depth + 1, ref y);
+    }
+
+    private void EnsureVisible(ProcEntry e)
+    {
+        var row = _rows.FirstOrDefault(r => ReferenceEquals(r.Entry, e));
+        if (row == null) return;
+        float vh = ViewHDip;
+        if (row.Y < _scroll) _scroll = Math.Max(0, row.Y - 2);
+        else if (row.Y + row.H > _scroll + vh) _scroll = Math.Min(MaxScroll, row.Y + row.H - vh + 2);
+        ClampScroll();
+    }
+
+    private void SelectEntry(ProcEntry? e, bool ensure = true)
+    {
+        bool changed = !ReferenceEquals(_selected, e);
+        _selected = e;
+        if (e != null && ensure) EnsureVisible(e);
+        if (changed) Host?.RefreshChrome();
+        Invalidate();
+    }
+
+    // ---------------- 列布局 ----------------
+    private Cols ComputeCols()
+    {
+        float w = Width / Math.Max(0.01f, T.Scale);
+        bool showStatus = w >= 980f;
+        float cpu = w < 860f ? 68f : 82f;
+        float mem = w < 860f ? 86f : 98f;
+        float disk = w < 860f ? 76f : 88f;
+        float net = w < 860f ? 76f : 88f;
+        float gpu = w < 860f ? 62f : 78f;
+        float status = showStatus ? 112f : 0f;
+        float fixedW = status + cpu + mem + disk + net + gpu;
+        float name = Math.Max(140f, w - fixedW - 2f);
+        return new Cols { NameW = name, StatusW = status, CpuW = cpu, MemW = mem, DiskW = disk, NetW = net, GpuW = gpu };
+    }
+
+    // ---------------- 绘制 ----------------
+    private static Color Lerp(Color a, Color b, double t)
+    {
+        t = Math.Clamp(t, 0, 1);
+        return Color.FromArgb(
+            (int)Math.Round(a.R + (b.R - a.R) * t),
+            (int)Math.Round(a.G + (b.G - a.G) * t),
+            (int)Math.Round(a.B + (b.B - a.B) * t));
+    }
+
+    private static Color HeatColor(double ratio)
+    {
+        ratio = Math.Clamp(ratio, 0, 1);
+        if (T.Dark) return Lerp(Color.FromArgb(44, 47, 33), Color.FromArgb(82, 91, 46), ratio);
+        return Lerp(Color.FromArgb(245, 247, 225), Color.FromArgb(204, 213, 134), ratio);
+    }
+
+    private static readonly StringFormat SfLeft = new(StringFormat.GenericTypographic) { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap, Trimming = StringTrimming.EllipsisCharacter };
+    private static readonly StringFormat SfRight = new(StringFormat.GenericTypographic) { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap, Trimming = StringTrimming.EllipsisCharacter };
+    private static readonly StringFormat SfCenter = new(StringFormat.GenericTypographic) { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap, Trimming = StringTrimming.EllipsisCharacter };
+
+    private void DrawTextRect(Graphics g, string text, Font f, Color c, RectangleF r, StringFormat sf)
+    {
+        using var br = new SolidBrush(c);
+        g.DrawString(text, f, br, r, sf);
+    }
+
+    private static string FormatCpu(double v)
+    {
+        if (v < 0.05) return "0%";
+        if (v < 10) return v.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + "%";
+        return Math.Round(v).ToString(System.Globalization.CultureInfo.InvariantCulture) + "%";
+    }
+
+    private static string FormatMem(double mb)
+    {
+        if (mb < 0.05) return "0 MB";
+        return mb.ToString("#,##0.0", System.Globalization.CultureInfo.InvariantCulture) + " MB";
+    }
+
+    private static string FormatDisk(double mb)
+    {
+        if (mb < 0.05) return "0 MB/秒";
+        if (mb < 10) return mb.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " MB/秒";
+        return mb.ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " MB/秒";
+    }
+
+    private static string FormatNet(double mbps)
+    {
+        if (mbps < 0.05) return "0 Mbps";
+        return mbps.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " Mbps";
+    }
+
+    private static string FormatGpu(double pct)
+    {
+        if (pct < 0.05) return "0%";
+        return Math.Round(pct).ToString(System.Globalization.CultureInfo.InvariantCulture) + "%";
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.Clear(T.Card);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+
+        var cols = ComputeCols();
+        DrawTableHeader(g, cols);
+        if (_rows.Count == 0) return;
+
+        double maxCpu = 0.01, maxMem = 0.01, maxDisk = 0.01, maxNet = 0.01, maxGpu = 0.01;
+        foreach (var en0 in _entries)
+        {
+            maxCpu = Math.Max(maxCpu, en0.Cpu); maxMem = Math.Max(maxMem, en0.MemMb);
+            maxDisk = Math.Max(maxDisk, en0.DiskMbps); maxNet = Math.Max(maxNet, en0.NetMbps);
+            maxGpu = Math.Max(maxGpu, en0.GpuPct);
+        }
+
+        int headerPx = T.P(HeaderHDip);
+        var savedState = g.Save();
+        g.SetClip(new Rectangle(0, headerPx, Width, Math.Max(0, Height - headerPx)), CombineMode.Intersect);
+
+        foreach (var row in _rows)
+        {
+            int y = T.P(HeaderHDip + row.Y - _scroll);
+            int h = T.P(row.H);
+            if (y + h < headerPx || y > Height) continue;
+            if (row.Header)
+            {
+                DrawTextRect(g, row.Title, _fGroup, T.Text,
+                    new RectangleF(T.P(18), y, Width - T.P(28), h), SfLeft);
+                continue;
+            }
+            var en = row.Entry!;
+            bool sel = ReferenceEquals(en, _selected);
+            bool hov = ReferenceEquals(en, _hover);
+            float indent = row.Depth * IndentDip;
+
+            // 名称 / 状态列背景
+            float leftW = cols.NameW + cols.StatusW;
+            if (sel)
+            {
+                using var sb = new SolidBrush(T.Pill);
+                g.FillRectangle(sb, 0, y, T.P(leftW), h);
+            }
+            else if (hov)
+            {
+                using var hb = new SolidBrush(T.HoverRow);
+                g.FillRectangle(hb, 0, y, T.P(leftW), h);
+            }
+
+            // 资源列热力图背景 + 数值
+            float[] xs = { cols.NameW + cols.StatusW, cols.NameW + cols.StatusW + cols.CpuW,
+                cols.NameW + cols.StatusW + cols.CpuW + cols.MemW,
+                cols.NameW + cols.StatusW + cols.CpuW + cols.MemW + cols.DiskW,
+                cols.NameW + cols.StatusW + cols.CpuW + cols.MemW + cols.DiskW + cols.NetW };
+            float[] ws = { cols.CpuW, cols.MemW, cols.DiskW, cols.NetW, cols.GpuW };
+            double[] ratios = { en.Cpu / maxCpu, en.MemMb / maxMem, en.DiskMbps / maxDisk, en.NetMbps / maxNet, en.GpuPct / maxGpu };
+            string[] vals = { FormatCpu(en.Cpu), FormatMem(en.MemMb), FormatDisk(en.DiskMbps), FormatNet(en.NetMbps), FormatGpu(en.GpuPct) };
+            Color selTint = T.Pill;
+            for (int c = 0; c < 5; c++)
+            {
+                Color hc = HeatColor(ratios[c]);
+                if (sel) hc = Lerp(hc, selTint, 0.38);
+                using var b = new SolidBrush(hc);
+                g.FillRectangle(b, T.P(xs[c]), y, T.P(ws[c]) + 1, h);
+                var tr = new RectangleF(T.P(xs[c]), y, T.P(ws[c] - 14f), h);
+                DrawTextRect(g, vals[c], _fNum, T.Text, tr, SfRight);
+            }
+
+            // 展开箭头
+            float cyDip = (HeaderHDip + row.Y - _scroll) + row.H * 0.5f;
+            if (en.Children.Count > 0)
+                DrawGlyph(g, en.Expanded ? "\uE70D" : "\uE76C", 22f + indent, cyDip, 10f, T.Sub);
+
+            // 图标
+            float iconX = 36f + indent;
+            DrawProcessIcon(g, en, iconX, cyDip);
+
+            // 名称
+            float nameX = 60f + indent;
+            float nameW = Math.Max(20, cols.NameW - nameX - 4f);
+            DrawTextRect(g, en.Name, _fRow, T.Text, new RectangleF(T.P(nameX), y, T.P(nameW), h), SfLeft);
+
+            // 状态（效率模式 / 已暂停）
+            if (cols.ShowStatus && (en.Efficiency || en.Paused))
+            {
+                Color sc = en.Paused ? T.Accent : (T.Dark ? Color.FromArgb(110, 205, 125) : Color.FromArgb(47, 133, 62));
+                string glyph = en.Paused ? "\uE769" : "\uF1E8";
+                DrawGlyph(g, glyph, cols.NameW + cols.StatusW * 0.5f, cyDip, 13f, sc);
+            }
+        }
+
+        g.Restore(savedState);
+        DrawScrollbar(g, headerPx, cols);
+    }
+
+    private void DrawTableHeader(Graphics g, Cols cols)
+    {
+        int headerPx = T.P(HeaderHDip);
+        using (var line = new Pen(T.HeaderLine, 1))
+            g.DrawLine(line, 0, headerPx - 1, Width, headerPx - 1);
+
+        float yTop = 3f, hTop = 21f, yBot = 22f, hBot = 19f;
+        DrawTextRect(g, "名称", _fHeadCap, T.Sub, new RectangleF(T.P(18), 0, T.P(Math.Max(40, cols.NameW - 24)), headerPx), SfLeft);
+        if (_sortCol == 0) DrawSortMark(g, 18f + MeasureDip(g, "名称", _fHeadCap) + 7f, 14f);
+
+        if (cols.ShowStatus)
+            DrawTextRect(g, "状态", _fHeadCap, T.Sub, new RectangleF(T.P(cols.NameW), 0, T.P(cols.StatusW), headerPx), SfCenter);
+
+        float baseX = cols.NameW + cols.StatusW;
+        (float x, float w, string cap, string val, int col)[] defs =
+        {
+            (baseX, cols.CpuW, "CPU", Math.Round(_cpuCur).ToString("0") + "%", 2),
+            (baseX + cols.CpuW, cols.MemW, "内存", Math.Round(_memPctCur).ToString("0") + "%", 3),
+            (baseX + cols.CpuW + cols.MemW, cols.DiskW, "磁盘", Math.Round(_diskPctCur).ToString("0") + "%", 4),
+            (baseX + cols.CpuW + cols.MemW + cols.DiskW, cols.NetW, "网络", Math.Round(_netPctCur).ToString("0") + "%", 5),
+            (baseX + cols.CpuW + cols.MemW + cols.DiskW + cols.NetW, cols.GpuW, "GPU", Math.Round(_gpuCur).ToString("0") + "%", 6)
+        };
+        foreach (var d in defs)
+        {
+            DrawTextRect(g, d.val, _fHeadVal, T.Text, new RectangleF(T.P(d.x), T.P(yTop), T.P(d.w), T.P(hTop)), SfCenter);
+            DrawTextRect(g, d.cap, _fHeadCap, T.Sub, new RectangleF(T.P(d.x), T.P(yBot), T.P(d.w), T.P(hBot)), SfCenter);
+            if (_sortCol == d.col)
+            {
+                float tw = MeasureDip(g, d.cap, _fHeadCap);
+                DrawSortMark(g, d.x + d.w * 0.5f + tw * 0.5f + 6f, 30f);
+            }
+        }
+    }
+
+    private float MeasureDip(Graphics g, string s, Font f)
+    {
+        return g.MeasureString(s, f, 10000, StringFormat.GenericTypographic).Width / Math.Max(0.01f, T.Scale);
+    }
+
+    private void DrawSortMark(Graphics g, float cxDip, float cyDip)
+    {
+        string glyph = _sortAsc ? "\uE70E" : "\uE70D";
+        DrawGlyph(g, glyph, cxDip, cyDip, 8f, T.Sub);
+    }
+
+    private void DrawScrollbar(Graphics g, int headerPx, Cols cols)
+    {
+        if (MaxScroll <= 0.01f) return;
+        float trackTop = HeaderHDip + 2, trackH = ViewHDip - 4;
+        if (trackH <= 4) return;
+        float viewH = ViewHDip;
+        float thumbH = Math.Max(24f, trackH * Math.Min(1f, viewH / Math.Max(viewH, _contentH)));
+        float thumbY = trackTop + (trackH - thumbH) * (_scroll / MaxScroll);
+        var r = new RectangleF(Width - T.P(9), T.P(thumbY), T.P(4), T.P(thumbH));
+        using var path = new GraphicsPath();
+        float d = Math.Max(2f, r.Width);
+        path.AddArc(r.X, r.Y, d, d, 180, 90);
+        path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+        path.CloseFigure();
+        using var br = new SolidBrush(Color.FromArgb(170, T.ScrollThumb));
+        g.FillPath(br, path);
+    }
+
+    private void DrawProcessIcon(Graphics g, ProcEntry e, float xDip, float cyDip)
+    {
+        var rect = new Rectangle(T.P(xDip), T.P(cyDip - 8f), T.P(16f), T.P(16f));
+        if (e.IconKey == "generic" || e.IconKey == "userapp")
+        {
+            if (e.IconKey == "userapp" || string.IsNullOrEmpty(e.Glyph)) { DrawGenericIcon(g, rect); return; }
+            DrawFallbackIcon(g, e, rect);
+            return;
+        }
+        var img = GetIcon(e.IconKey);
+        if (img != null)
+        {
+            var old = g.InterpolationMode;
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.DrawImage(img, rect);
+            g.InterpolationMode = old;
+        }
+        else DrawFallbackIcon(g, e, rect);
+    }
+
+    private static void DrawGenericIcon(Graphics g, Rectangle r)
+    {
+        // Windows 通用进程小图标（浅色窗口 + 蓝色标题条）
+        using var bg = new SolidBrush(T.Dark ? Color.FromArgb(210, 220, 232) : Color.FromArgb(246, 249, 253));
+        using var border = new Pen(Color.FromArgb(113, 145, 184), Math.Max(1f, T.Q(1f)));
+        using var bar = new SolidBrush(Color.FromArgb(56, 118, 190));
+        using var line = new SolidBrush(Color.FromArgb(142, 178, 220));
+        var body = new RectangleF(r.X + r.Width * 0.06f, r.Y + r.Height * 0.1f, r.Width * 0.88f, r.Height * 0.8f);
+        g.FillRectangle(bg, body);
+        g.DrawRectangle(border, body.X, body.Y, body.Width, body.Height);
+        g.FillRectangle(bar, body.X, body.Y, body.Width, body.Height * 0.26f);
+        g.FillRectangle(line, body.X + body.Width * 0.16f, body.Y + body.Height * 0.5f, body.Width * 0.66f, Math.Max(1f, body.Height * 0.11f));
+        g.FillRectangle(line, body.X + body.Width * 0.16f, body.Y + body.Height * 0.72f, body.Width * 0.45f, Math.Max(1f, body.Height * 0.11f));
+    }
+
+    private void DrawFallbackIcon(Graphics g, ProcEntry e, Rectangle r)
+    {
+        using var path = new GraphicsPath();
+        float d = Math.Max(2f, r.Width * 0.22f);
+        path.AddArc(r.X, r.Y, d, d, 180, 90);
+        path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+        path.CloseFigure();
+        using var br = new SolidBrush(e.FallbackColor);
+        g.FillPath(br, path);
+        if (!string.IsNullOrEmpty(e.Glyph) && e.Glyph.Length == 1 && e.Glyph[0] >= 0xE000)
+        {
+            DrawGlyph(g, e.Glyph, (r.X + r.Width * 0.5f) / T.Scale, (r.Y + r.Height * 0.5f) / T.Scale, 9f, Color.White);
+            return;
+        }
+        string txt = string.IsNullOrEmpty(e.Glyph) ? "?" : e.Glyph;
+        using var sf = new StringFormat(StringFormat.GenericTypographic) { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
+        using var tb = new SolidBrush(Color.White);
+        using var f = T.Make(T.FamLatinSemi, txt.Length >= 3 ? 5.2f : txt.Length == 2 ? 7f : 9f);
+        g.DrawString(txt, f, tb, new RectangleF(r.X, r.Y, r.Width, r.Height), sf);
+    }
+
+    private Image? GetIcon(string key)
+    {
+        if (_icons.TryGetValue(key, out var cached)) return cached;
+        Image? img = null;
+        try
+        {
+            if (key == "taskmgr") img = MainForm.Res("app-icon");
+            else
+            {
+                string? path = key switch
+                {
+                    "edge" => FirstFile(
+                        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), @"Microsoft\Edge\Application\msedge.exe"),
+                        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"Microsoft\Edge\Application\msedge.exe")),
+                    "explorer" => FirstFile(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe")),
+                    "vscode" => FirstFile(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Programs\Microsoft VS Code\Code.exe")),
+                    "steam" => FirstFile(
+                        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), @"Steam\steam.exe"),
+                        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"Steam\steam.exe")),
+                    "wechat" => FirstFile(
+                        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"Tencent\WeChat\WeChat.exe"),
+                        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), @"Tencent\WeChat\WeChat.exe"),
+                        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"Tencent\Weixin\Weixin.exe")),
+                    "obs" => FirstFile(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"obs-studio\bin\64bit\obs64.exe")),
+                    "premiere" => FirstFile(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"Adobe\Adobe Premiere Pro 2025\Adobe Premiere Pro.exe")),
+                    "terminal" => FirstFile(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), @"System32\WindowsTerminal.exe")),
+                    _ => null
+                };
+                if (!string.IsNullOrEmpty(path))
+                {
+                    using var ico = Icon.ExtractAssociatedIcon(path);
+                    if (ico != null) img = ico.ToBitmap();
+                }
+            }
+        }
+        catch { img = null; }
+        _icons[key] = img;
+        return img;
+    }
+
+    private static string? FirstFile(params string[] paths)
+    {
+        foreach (var p in paths) { try { if (File.Exists(p)) return p; } catch { } }
+        return null;
+    }
+
+    private void DrawGlyph(Graphics g, string glyph, float cxDip, float cyDip, float sizeDip, Color color)
+    {
+        string fam = GlyphFamily();
+        using var ff = new FontFamily(fam);
+        using var sf = new StringFormat(StringFormat.GenericTypographic);
+        using var path = new GraphicsPath();
+        path.AddString(glyph, ff, (int)FontStyle.Regular, T.Q(sizeDip), new PointF(0, 0), sf);
+        var b = path.GetBounds();
+        float tx = T.Q(cxDip) - (b.Left + b.Width / 2f);
+        float ty = T.Q(cyDip) - (b.Top + b.Height / 2f);
+        using var m = new Matrix();
+        m.Translate(tx, ty);
+        path.Transform(m);
+        var oldS = g.SmoothingMode; var oldP = g.PixelOffsetMode;
+        g.SmoothingMode = SmoothingMode.AntiAlias; g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        using (var br = new SolidBrush(color)) g.FillPath(br, path);
+        g.SmoothingMode = oldS; g.PixelOffsetMode = oldP;
+    }
+
+    private string? _glyphFamily;
+    private string GlyphFamily()
+    {
+        if (_glyphFamily != null) return _glyphFamily;
+        foreach (var fam in new[] { "Segoe Fluent Icons", "Segoe MDL2 Assets" })
+        {
+            try { using var ff = new FontFamily(fam); _glyphFamily = fam; break; }
+            catch { }
+        }
+        return _glyphFamily ??= "Segoe UI Symbol";
+    }
+
+    // ---------------- 鼠标 / 键盘 ----------------
+    private VisRow? RowAt(Point p)
+    {
+        if (p.Y < T.P(HeaderHDip) || p.Y > Height) return null;
+        float yd = (p.Y / Math.Max(0.01f, T.Scale) - HeaderHDip) + _scroll;
+        foreach (var r in _rows)
+            if (yd >= r.Y && yd < r.Y + r.H) return r;
+        return null;
+    }
+
+    private int EdgeAt(MouseEventArgs e)
+    {
+        if (Host == null || !Host.IsHandleCreated) return 0;
+        try { return Host.HitTestEdge(Host.PointToClient(PointToScreen(e.Location))); }
+        catch { return 0; }
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        if (_dragThumb)
+        {
+            float trackTop = HeaderHDip + 2, trackH = ViewHDip - 4;
+            float thumbH = Math.Max(24f, trackH * Math.Min(1f, ViewHDip / Math.Max(ViewHDip, _contentH)));
+            float yd = e.Y / Math.Max(0.01f, T.Scale);
+            float frac = Math.Clamp((yd - _dragThumbOffset - trackTop) / Math.Max(0.01f, trackH - thumbH), 0, 1);
+            _scroll = frac * MaxScroll;
+            Invalidate();
+            return;
+        }
+        int edge = EdgeAt(e);
+        Cursor = edge == 0 || Host == null ? Cursors.Default : Host.CursorForEdge(edge);
+        var row = RowAt(e.Location);
+        var ne = row?.Entry;
+        if (!ReferenceEquals(ne, _hover))
+        {
+            _hover = ne;
+            Invalidate();
+        }
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        if (!Capture)
+        {
+            Cursor = Cursors.Default;
+            if (_hover != null) { _hover = null; Invalidate(); }
+        }
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (e.Button == MouseButtons.Right)
+        {
+            var rr = RowAt(e.Location);
+            if (rr?.Entry != null)
+            {
+                SelectEntry(rr.Entry, false);
+                ShowContextMenu(rr.Entry, PointToScreen(e.Location));
+            }
+            return;
+        }
+        if (e.Button != MouseButtons.Left) return;
+        int edge = EdgeAt(e);
+        if (edge != 0) { Host!.BeginManualResize(edge); return; }
+
+        if (e.Y < T.P(HeaderHDip))
+        {
+            float xd = e.X / Math.Max(0.01f, T.Scale);
+            var cols = ComputeCols();
+            int col = -1;
+            if (xd <= cols.NameW) col = 0;
+            else if (cols.ShowStatus && xd <= cols.NameW + cols.StatusW) col = 1;
+            else
+            {
+                float x = cols.NameW + cols.StatusW;
+                float[] ws = { cols.CpuW, cols.MemW, cols.DiskW, cols.NetW, cols.GpuW };
+                for (int i = 0; i < ws.Length; i++) { x += ws[i]; if (xd <= x) { col = i + 2; break; } }
+            }
+            if (col >= 0)
+            {
+                if (_sortCol == col) _sortAsc = !_sortAsc;
+                else { _sortCol = col; _sortAsc = col == 0; }
+                if (_sortCol >= 2) RebuildRows();
+                Invalidate();
+            }
+            return;
+        }
+
+        if (MaxScroll > 0.01f && e.X >= Width - T.P(18))
+        {
+            float trackTop = HeaderHDip + 2, trackH = ViewHDip - 4;
+            float thumbH = Math.Max(24f, trackH * Math.Min(1f, ViewHDip / Math.Max(ViewHDip, _contentH)));
+            float thumbY = trackTop + (trackH - thumbH) * (_scroll / MaxScroll);
+            float yd = e.Y / Math.Max(0.01f, T.Scale);
+            if (yd >= thumbY && yd <= thumbY + thumbH)
+            {
+                _dragThumb = true;
+                _dragThumbOffset = yd - thumbY;
+                Capture = true;
+                return;
+            }
+            if (trackH > thumbH)
+            {
+                float frac = Math.Clamp((yd - trackTop - thumbH / 2f) / (trackH - thumbH), 0, 1);
+                _scroll = frac * MaxScroll;
+                Invalidate();
+                return;
+            }
+        }
+
+        var row = RowAt(e.Location);
+        if (row?.Entry == null) return;
+        var en = row.Entry;
+        float xdip = e.X / Math.Max(0.01f, T.Scale);
+        float leftIndent = row.Depth * IndentDip;
+        if (en.Children.Count > 0 && xdip >= 8f + leftIndent && xdip <= 34f + leftIndent)
+        {
+            en.Expanded = !en.Expanded;
+            RebuildRows();
+            Invalidate();
+            return;
+        }
+        Focus();
+        SelectEntry(en, false);
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        if (_dragThumb && e.Button == MouseButtons.Left)
+        {
+            _dragThumb = false;
+            Capture = false;
+        }
+    }
+
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        base.OnMouseWheel(e);
+        if (MaxScroll <= 0.01f) return;
+        _scroll = Math.Clamp(_scroll - Math.Sign(e.Delta) * RowHDip * 3f, 0, MaxScroll);
+        Invalidate();
+    }
+
+    protected override bool IsInputKey(Keys keyData)
+    {
+        Keys k = keyData & Keys.KeyCode;
+        if (k is Keys.Up or Keys.Down or Keys.Left or Keys.Right or Keys.PageUp or Keys.PageDown or Keys.Home or Keys.End or Keys.Delete or Keys.Enter or Keys.Escape)
+            return true;
+        return base.IsInputKey(keyData);
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (HandleKey(e.KeyData)) e.Handled = true;
+    }
+
+    public bool HandleKey(Keys keyData)
+    {
+        Keys key = keyData & Keys.KeyCode;
+        var items = _rows.Where(r => r.Entry != null).Select(r => r.Entry!).ToList();
+        if (items.Count == 0) return false;
+        if (key is Keys.Up or Keys.Down or Keys.PageUp or Keys.PageDown or Keys.Home or Keys.End)
+        {
+            int idx = _selected == null ? -1 : items.IndexOf(_selected);
+            int delta = key switch
+            {
+                Keys.Up => -1,
+                Keys.Down => 1,
+                Keys.PageUp => -10,
+                Keys.PageDown => 10,
+                Keys.Home => -99999,
+                _ => 99999
+            };
+            int ni = idx < 0 ? (key == Keys.Home ? 0 : key == Keys.End ? items.Count - 1 : 0) : Math.Clamp(idx + delta, 0, items.Count - 1);
+            SelectEntry(items[ni]);
+            return true;
+        }
+        if (key == Keys.Delete && _selected != null) { EndEntry(_selected); return true; }
+        if (key == Keys.Escape && _selected != null) { SelectEntry(null); return true; }
+        if (key == Keys.Left && _selected != null && _selected.Expanded)
+        {
+            _selected.Expanded = false; RebuildRows(); Invalidate(); return true;
+        }
+        if (key == Keys.Right && _selected != null && _selected.Children.Count > 0 && !_selected.Expanded)
+        {
+            _selected.Expanded = true; RebuildRows(); Invalidate(); return true;
+        }
+        return false;
+    }
+
+    // ---------------- 操作 ----------------
+    internal void EndSelectedTask()
+    {
+        if (_selected != null) EndEntry(_selected);
+    }
+
+    private void EndEntry(ProcEntry e)
+    {
+        if (e.Critical)
+        {
+            if (Host != null) Host.BsodOpen = true;
+            BsodForm.OpenCount++;
+            try
+            {
+                var screen = Screen.FromControl(this);
+                using var bsod = new BsodForm(screen, e.StopCode);
+                var owner = FindForm();
+                if (owner != null) bsod.ShowDialog(owner); else bsod.ShowDialog();
+            }
+            finally
+            {
+                BsodForm.OpenCount = Math.Max(0, BsodForm.OpenCount - 1);
+                if (Host != null) Host.BsodOpen = false;
+                Focus();
+                Host?.RefreshChrome();
+            }
+            return;
+        }
+        if (e.Parent != null)
+        {
+            e.Parent.Children.Remove(e);
+            if (e.Parent.Children.Count == 0) e.Parent.Expanded = false;
+        }
+        else _entries.Remove(e);
+        if (ReferenceEquals(_selected, e)) _selected = null;
+        if (ReferenceEquals(_hover, e)) _hover = null;
+        UpdateValues(false);
+        RebuildRows();
+        Host?.RefreshChrome();
+        Invalidate();
+    }
+
+    internal void ToggleEfficiencySelected()
+    {
+        if (_selected == null) return;
+        _selected.Efficiency = !_selected.Efficiency;
+        Invalidate();
+    }
+
+    private void ShowContextMenu(ProcEntry e, Point screen)
+    {
+        var items = new List<ChartMenuItem>
+        {
+            new() { Text = "结束任务", Shortcut = "Del", OnClick = () => EndEntry(e) },
+            new() { Text = "结束进程树", OnClick = () => EndEntry(e) },
+            ChartMenuItem.Sep(),
+            new() { Text = e.Paused ? "恢复任务" : "挂起任务", OnClick = () => { e.Paused = !e.Paused; UpdateValues(false); Invalidate(); } },
+            new() { Text = "重新启动", OnClick = () => { e.Paused = false; e.Efficiency = false; Invalidate(); } },
+            ChartMenuItem.Sep(),
+            new() { Text = "效率模式", Checked = e.Efficiency, OnClick = () => { e.Efficiency = !e.Efficiency; Invalidate(); } },
+            new() { Text = "创建转储文件", Enabled = false },
+            new() { Text = "转到详细信息", Enabled = false },
+            new() { Text = "属性", Enabled = false }
+        };
+        ChartPopupMenu.ShowMenu(items, screen, FindForm());
+    }
+
+    internal void ShowViewMenu(Point screen)
+    {
+        var items = new List<ChartMenuItem>
+        {
+            new() { Text = "按类型分组", Checked = _groupByType, OnClick = () => { _groupByType = !_groupByType; RebuildRows(); Invalidate(); } },
+            new() { Text = "全部展开", OnClick = () => { foreach (var e in _entries) if (e.Children.Count > 0) e.Expanded = true; RebuildRows(); Invalidate(); } },
+            new() { Text = "全部折叠", OnClick = () => { foreach (var e in _entries) e.Expanded = false; RebuildRows(); Invalidate(); } }
+        };
+        ChartPopupMenu.ShowMenu(items, screen, FindForm());
+    }
+
+    internal void ShowNewTaskDialog(MainForm owner)
+    {
+        using var dlg = new NewTaskDialog();
+        if (dlg.ShowDialog(owner) != DialogResult.OK) return;
+        string raw = (dlg.TaskName ?? "").Trim().Trim('"');
+        if (raw.Length == 0) return;
+        string name = raw;
+        try
+        {
+            if (name.Contains('\\') || name.Contains('/')) name = Path.GetFileName(name);
+            if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) name = name[..^4];
+            int sp = name.IndexOf(' ');
+            if (sp > 0 && Path.GetExtension(name[..sp]).Equals(".exe", StringComparison.OrdinalIgnoreCase)) name = name[..sp];
+        }
+        catch { }
+        name = name.Trim();
+        if (name.Length == 0) name = "新任务";
+        if (name.Length > 1) name = char.ToUpperInvariant(name[0]) + name[1..];
+        var en = new ProcEntry
+        {
+            Name = name, Group = "app", IconKey = "userapp", Glyph = "\uE756", FallbackColor = C(0, 120, 212),
+            CpuWeight = 0.5, MemWeight = 0.9, DiskWeight = 0.2, NetWeight = 0.1, GpuWeight = 0.1, Pid = _rnd.Next(1000, 48000)
+        };
+        _entries.Add(en);
+        UpdateValues(false);
+        RebuildRows();
+        SelectEntry(en);
+        Focus();
+        Host?.RefreshChrome();
+        Invalidate();
+    }
+}
+
+// 假蓝屏：全屏经典蓝色停止屏幕，进度缓慢走到 100%，按 ESC 退出（不真的关机/重启）
+public sealed class BsodForm : Form
+{
+    internal static int OpenCount;
+    private readonly string _stopCode;
+    private readonly Rectangle _screenBounds;
+    private readonly System.Windows.Forms.Timer _timer = new() { Interval = 120 };
+    private float _progress;
+    private bool _escaped;
+    private Font _fFace = null!, _fMsg = null!, _fProg = null!, _fSmall = null!;
+    private const string StopUrl = "https://www.windows.com/stopcode";
+
+    private static readonly Color Blue = Color.FromArgb(0, 120, 215);
+
+    public BsodForm(Screen screen, string stopCode) : this(screen.Bounds, stopCode) { }
+
+    public BsodForm(Rectangle bounds, string stopCode)
+    {
+        _stopCode = string.IsNullOrWhiteSpace(stopCode) ? "CRITICAL_PROCESS_DIED" : stopCode.Trim();
+        _screenBounds = bounds;
+        FormBorderStyle = FormBorderStyle.None;
+        StartPosition = FormStartPosition.Manual;
+        Bounds = _screenBounds;
+        ShowInTaskbar = false;
+        TopMost = true;
+        KeyPreview = true;
+        AutoScaleMode = AutoScaleMode.None;
+        BackColor = Blue;
+        DoubleBuffered = true;
+        Text = "Windows";
+        try { Cursor = Cursors.Default; } catch { }
+        _timer.Tick += (_, _) =>
+        {
+            if (_progress >= 100f) { _timer.Stop(); return; }
+            _progress = Math.Min(100f, _progress + 0.85f);
+            Invalidate();
+        };
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        try
+        {
+            Bounds = _screenBounds;
+        }
+        catch { }
+    }
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        UpdateFonts();
+        Activate();
+        Focus();
+        _timer.Start();
+    }
+
+    private void UpdateFonts()
+    {
+        float s = Math.Max(0.55f, Math.Min(Height / 1080f, Width / 1920f * 1.05f));
+        _fFace = MakePx("Segoe UI Light", 96f * s, FontStyle.Regular);
+        _fMsg = MakePx("Microsoft YaHei UI", 25f * s, FontStyle.Regular);
+        _fProg = MakePx("Microsoft YaHei UI", 24f * s, FontStyle.Regular);
+        _fSmall = MakePx("Microsoft YaHei UI", 12.5f * s, FontStyle.Regular);
+    }
+
+    private static Font MakePx(string family, float px, FontStyle style)
+    {
+        try { return new Font(family, Math.Max(6f, px), style, GraphicsUnit.Pixel); }
+        catch { return new Font("Segoe UI", Math.Max(6f, px), style, GraphicsUnit.Pixel); }
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if ((keyData & Keys.KeyCode) == Keys.Escape)
+        {
+            _escaped = true;
+            Close();
+            return true;
+        }
+        return base.ProcessCmdKey(ref msg, keyData);
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (!_escaped && e.CloseReason != CloseReason.WindowsShutDown && e.CloseReason != CloseReason.ApplicationExitCall)
+        {
+            e.Cancel = true;
+            return;
+        }
+        _timer.Stop();
+        base.OnFormClosing(e);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _timer.Dispose();
+            _fFace?.Dispose(); _fMsg?.Dispose(); _fProg?.Dispose(); _fSmall?.Dispose();
+        }
+        base.Dispose(disposing);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.Clear(Blue);
+        g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        float s = Math.Max(0.55f, Math.Min(Height / 1080f, Width / 1920f * 1.05f));
+        float left = Width * 0.10f;
+
+        // :(
+        using (var wb = new SolidBrush(Color.White))
+            g.DrawString(":(", _fFace, wb, left, Height * 0.065f);
+
+        // 主提示
+        string msg = "你的设备遇到问题，需要重启。我们只收集某些错误信息，然后为你重新启动。";
+        using (var wb = new SolidBrush(Color.White))
+        {
+            var mr = new RectangleF(left, Height * 0.235f, Width * 0.44f, Height * 0.16f);
+            g.DrawString(msg, _fMsg, wb, mr);
+        }
+
+        // 进度
+        string prog = $"{(int)_progress}% 完成";
+        using (var wb = new SolidBrush(Color.White))
+            g.DrawString(prog, _fProg, wb, left, Height * 0.365f);
+
+        // 二维码 + 小字说明
+        float qrSize = Height * 0.095f;
+        float qx = left, qy = Height * 0.425f;
+        DrawQr(g, qx, qy, qrSize);
+        float tx = qx + qrSize + 24f * s;
+        float ty = qy + 2f * s;
+        float lineH = 12.5f * s * 1.55f;
+        using (var wb = new SolidBrush(Color.White))
+        {
+            string[] lines =
+            {
+                "有关此问题的详细信息和可能的解决方法，请访问",
+                StopUrl,
+                "",
+                "如果致电支持人员，请向他们提供以下信息：",
+                $"停止代码: {_stopCode}"
+            };
+            for (int i = 0; i < lines.Length; i++)
+                g.DrawString(lines[i], _fSmall, wb, tx, ty + i * lineH);
+        }
+    }
+
+    private static void DrawQr(Graphics g, float x, float y, float size)
+    {
+        using (var bg = new SolidBrush(Color.White)) g.FillRectangle(bg, x, y, size, size);
+        int n = 25;
+        float quiet = size * 0.08f;
+        float cell = (size - quiet * 2) / n;
+        bool[,] m = new bool[n, n];
+        uint seed = 0x9E3779B9u;
+        for (int r = 0; r < n; r++)
+            for (int c = 0; c < n; c++)
+            {
+                seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5;
+                m[r, c] = (seed & 1) == 1;
+            }
+        void Finder(int ox, int oy)
+        {
+            for (int r = -1; r <= 7; r++)
+                for (int c = -1; c <= 7; c++)
+                {
+                    int rr = oy + r, cc = ox + c;
+                    if (rr < 0 || cc < 0 || rr >= n || cc >= n) continue;
+                    bool outer = r >= 0 && r <= 6 && c >= 0 && c <= 6 && (r == 0 || r == 6 || c == 0 || c == 6);
+                    bool inner = r >= 2 && r <= 4 && c >= 2 && c <= 4;
+                    m[rr, cc] = outer || inner;
+                }
+        }
+        Finder(0, 0); Finder(n - 7, 0); Finder(0, n - 7);
+        for (int i = 8; i < n - 8; i++) { m[6, i] = i % 2 == 0; m[i, 6] = i % 2 == 0; }
+        using (var b = new SolidBrush(Blue))
+        {
+            for (int r = 0; r < n; r++)
+                for (int c = 0; c < n; c++)
+                    if (m[r, c]) g.FillRectangle(b, x + quiet + c * cell, y + quiet + r * cell, cell + 0.5f, cell + 0.5f);
+        }
+    }
+}
+
+// 仿 Windows 11“创建新任务”对话框（只生成假进程，不执行任何命令）
+public sealed class NewTaskDialog : Form
+{
+    private readonly TextBox _box;
+    private readonly CheckBox _admin;
+    public string TaskName => _box.Text;
+
+    public NewTaskDialog()
+    {
+        Text = "创建新任务";
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        StartPosition = FormStartPosition.CenterParent;
+        ShowInTaskbar = false;
+        MinimizeBox = false; MaximizeBox = false;
+        AutoScaleMode = AutoScaleMode.None;
+        BackColor = T.Bg;
+        ForeColor = T.Text;
+        Font = T.Make(T.FamCjk, 12f);
+        ClientSize = new Size(T.P(420), T.P(196));
+
+        var lbl = new Label { Text = "打开(O):", AutoSize = true, Location = new Point(T.P(16), T.P(18)), ForeColor = T.Text, BackColor = Color.Transparent, Font = Font };
+        _box = new TextBox
+        {
+            Location = new Point(T.P(16), T.P(42)), Size = new Size(T.P(388), T.P(26)), Font = Font,
+            BackColor = T.InputBg, ForeColor = T.Text, BorderStyle = BorderStyle.FixedSingle
+        };
+        _admin = new CheckBox
+        {
+            Text = "使用管理权限创建此任务", AutoSize = true, Location = new Point(T.P(16), T.P(82)),
+            ForeColor = T.Text, BackColor = Color.Transparent, Checked = false, Font = Font
+        };
+        var ok = new Button
+        {
+            Text = "确定", Size = new Size(T.P(86), T.P(30)), Location = new Point(T.P(212), T.P(142)), Font = Font,
+            FlatStyle = FlatStyle.Flat, BackColor = T.Pill, ForeColor = T.Text, DialogResult = DialogResult.OK
+        };
+        ok.FlatAppearance.BorderColor = T.FieldLine;
+        var cancel = new Button
+        {
+            Text = "取消", Size = new Size(T.P(86), T.P(30)), Location = new Point(T.P(302), T.P(142)), Font = Font,
+            FlatStyle = FlatStyle.Flat, BackColor = T.Pill, ForeColor = T.Text, DialogResult = DialogResult.Cancel
+        };
+        cancel.FlatAppearance.BorderColor = T.FieldLine;
+        ok.Click += (_, _) => { if (string.IsNullOrWhiteSpace(_box.Text)) DialogResult = DialogResult.None; };
+        AcceptButton = ok;
+        CancelButton = cancel;
+        Controls.AddRange(new Control[] { lbl, _box, _admin, ok, cancel });
+        Shown += (_, _) => _box.Focus();
+    }
+}

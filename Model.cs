@@ -565,6 +565,7 @@ public static class AppSettings
         public double WindowScale { get; set; } = 0;
         public string LastDevice { get; set; } = "";
         public int LastCpuView { get; set; } = 0;
+        public string LastPage { get; set; } = "perf";
         public long LastExitUtcTicks { get; set; } = 0;
     }
 
@@ -598,6 +599,7 @@ public static class AppSettings
         if (_d.WindowScale < 0.5 || _d.WindowScale > 8) _d.WindowScale = 0;
         _d.LastDevice ??= "";
         if (_d.LastCpuView < 0 || _d.LastCpuView > 7) _d.LastCpuView = 0;
+        if (_d.LastPage != "proc") _d.LastPage = "perf";
         if (_d.LastExitUtcTicks < 0) _d.LastExitUtcTicks = 0;
     }
 
@@ -635,6 +637,12 @@ public static class AppSettings
     {
         get { EnsureLoaded(); return _d.LastCpuView; }
         set { EnsureLoaded(); _d.LastCpuView = value < 0 || value > 7 ? 0 : value; }
+    }
+
+    public static string LastPage
+    {
+        get { EnsureLoaded(); return _d.LastPage == "proc" ? "proc" : "perf"; }
+        set { EnsureLoaded(); _d.LastPage = value == "proc" ? "proc" : "perf"; }
     }
 
     // 上次正常退出时的 UTC 时间戳（仅用于续接正常运行时间，不参与配置导出）
