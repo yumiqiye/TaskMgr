@@ -524,7 +524,7 @@ public class MainForm : Form
         _fHeader?.Dispose();
         _fTitle = T.Make(T.FamCjk, 12);
         _fRun = T.Make(T.FamCjk, 12);
-        _fHeader = T.Make(T.FamCjk, 14);
+        _fHeader = T.Make(T.FamCjk, 14, FontStyle.Bold);
     }
 
     protected override void OnDpiChanged(DpiChangedEventArgs e)

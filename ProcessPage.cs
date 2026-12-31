@@ -32,7 +32,7 @@ public sealed class ProcessPage : Control
 {
     private const int HeaderHDip = 46;
     private const float GroupHDip = 34f;
-    private const float RowHDip = 32f;
+    private const float RowHDip = 28f;
     private const float IndentDip = 18f;
 
     private readonly Profile _p;
@@ -55,7 +55,7 @@ public sealed class ProcessPage : Control
     private double _memPctCur;
     private bool _hasBase;
 
-    private Font _fRow = null!, _fNum = null!, _fGroup = null!, _fHeadVal = null!, _fHeadCap = null!, _fFallback = null!;
+    private Font _fRow = null!, _fNum = null!, _fGroup = null!, _fGroupLatin = null!, _fHeadVal = null!, _fHeadCap = null!, _fFallback = null!;
     private bool _fontsBuilt;
 
     internal MainForm? Host;
@@ -111,11 +111,15 @@ public sealed class ProcessPage : Control
     {
         if (_fontsBuilt) return;
         _fontsBuilt = true;
-        _fRow = T.Make(T.FamCjk, 12f);
-        _fNum = T.Make(T.FamLatin, 12f);
-        _fGroup = T.Make(T.FamCjk, 13.5f, FontStyle.Bold);
-        _fHeadVal = T.Make(T.FamLatinSemi, 14.5f);
-        _fHeadCap = T.Make(T.FamCjk, 10.5f);
+        // 进程页以 Segoe UI 为主字体（缺字由 GDI+ 自动回退 Microsoft YaHei UI），
+        // 与真机 DirectUI/DirectWrite 一致：行文本 12.5 DIP、资源数值 12.5 DIP、
+        // 分组标题 Segoe UI Semibold 16（中文回退雅黑 Bold 16）、列表头大数值 Semibold 16、列名 12。
+        _fRow = T.Make(T.FamLatin, 12.5f);
+        _fNum = T.Make(T.FamLatin, 12.5f);
+        _fGroup = T.Make(T.FamCjk, 16f, FontStyle.Bold);
+        _fGroupLatin = T.Make(T.FamLatinSemi, 16f);
+        _fHeadVal = T.Make(T.FamLatinSemi, 16f);
+        _fHeadCap = T.Make(T.FamLatin, 12f);
         _fFallback = T.Make(T.FamLatinSemi, 7f);
     }
 
@@ -125,7 +129,7 @@ public sealed class ProcessPage : Control
         {
             foreach (var img in _icons.Values) { try { img?.Dispose(); } catch { } }
             _icons.Clear();
-            _fRow?.Dispose(); _fNum?.Dispose(); _fGroup?.Dispose();
+            _fRow?.Dispose(); _fNum?.Dispose(); _fGroup?.Dispose(); _fGroupLatin?.Dispose();
             _fHeadVal?.Dispose(); _fHeadCap?.Dispose(); _fFallback?.Dispose();
         }
         base.Dispose(disposing);
@@ -583,6 +587,25 @@ public sealed class ProcessPage : Control
         g.DrawString(text, f, br, r, sf);
     }
 
+    // 分组标题按中英文分段取字体：西文/数字用 Segoe UI Semibold 16，中文用 Microsoft YaHei UI Bold 16
+    private void DrawGroupTitle(Graphics g, string text, RectangleF r)
+    {
+        using var br = new SolidBrush(T.Text);
+        float x = r.X;
+        int i = 0;
+        while (i < text.Length && x < r.Right)
+        {
+            bool cjk = text[i] >= 0x2E80;
+            int j = i + 1;
+            while (j < text.Length && ((text[j] >= 0x2E80) == cjk)) j++;
+            string run = text.Substring(i, j - i);
+            var f = cjk ? _fGroup : _fGroupLatin;
+            g.DrawString(run, f, br, new RectangleF(x, r.Y, Math.Max(0f, r.Right - x), r.Height), SfLeft);
+            x += g.MeasureString(run, f, 10000, StringFormat.GenericTypographic).Width;
+            i = j;
+        }
+    }
+
     private static string FormatCpu(double v)
     {
         if (v < 0.05) return "0%";
@@ -646,8 +669,7 @@ public sealed class ProcessPage : Control
             if (y + h < headerPx || y > Height) continue;
             if (row.Header)
             {
-                DrawTextRect(g, row.Title, _fGroup, T.Text,
-                    new RectangleF(T.P(18), y, Width - T.P(28), h), SfLeft);
+                DrawGroupTitle(g, row.Title, new RectangleF(T.P(18), y, Width - T.P(28), h));
                 continue;
             }
             var en = row.Entry!;
@@ -720,12 +742,12 @@ public sealed class ProcessPage : Control
         using (var line = new Pen(T.HeaderLine, 1))
             g.DrawLine(line, 0, headerPx - 1, Width, headerPx - 1);
 
-        float yTop = 3f, hTop = 21f, yBot = 22f, hBot = 19f;
-        DrawTextRect(g, "名称", _fHeadCap, T.Sub, new RectangleF(T.P(18), 0, T.P(Math.Max(40, cols.NameW - 24)), headerPx), SfLeft);
-        if (_sortCol == 0) DrawSortMark(g, 18f + MeasureDip(g, "名称", _fHeadCap) + 7f, 14f);
+        float yTop = 3f, hTop = 21f, yBot = 24.5f, hBot = 19f;
+        DrawTextRect(g, "名称", _fHeadCap, T.Sub, new RectangleF(T.P(18), T.P(yBot), T.P(Math.Max(40, cols.NameW - 24)), T.P(hBot)), SfLeft);
+        if (_sortCol == 0) DrawSortMark(g, cols.NameW * 0.5f, 11f);
 
         if (cols.ShowStatus)
-            DrawTextRect(g, "状态", _fHeadCap, T.Sub, new RectangleF(T.P(cols.NameW), 0, T.P(cols.StatusW), headerPx), SfCenter);
+            DrawTextRect(g, "状态", _fHeadCap, T.Sub, new RectangleF(T.P(cols.NameW), T.P(yBot), T.P(cols.StatusW), T.P(hBot)), SfCenter);
 
         float baseX = cols.NameW + cols.StatusW;
         (float x, float w, string cap, string val, int col)[] defs =
