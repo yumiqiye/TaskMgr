@@ -15,6 +15,7 @@ public class MainForm : Form
     private readonly PerfPage _page;
     private readonly ProcessPage _procPage;
     private readonly ChromeLayer _chrome;
+    private readonly TextBox _searchBox;
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 1000 };
     private int _activeNav = 2;
     internal bool BsodOpen;
@@ -72,6 +73,7 @@ public class MainForm : Form
 
     [DllImport("user32.dll")] private static extern bool RegisterHotKey(IntPtr h, int id, int mods, int vk);
     [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr h, int id);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, string lParam);
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int val, int size);
 
     public static Image? Res(string name)
@@ -121,15 +123,39 @@ public class MainForm : Form
         InitFonts();
 
         _activeNav = _restoreUi && AppSettings.LastPage == "proc" ? 1 : 2;
-        _page = new PerfPage(_p) { Location = new Point(T.P(48), T.P(99)), Size = new Size(Width - T.P(48), Height - T.P(99)), Host = this };
+        _page = new PerfPage(_p) { Location = new Point(T.P(48), T.P(102)), Size = new Size(Width - T.P(48), Height - T.P(102)), Host = this };
         _page.ViewStateChanged += OnPageViewStateChanged;
-        _procPage = new ProcessPage(_p) { Location = new Point(T.P(48), T.P(99)), Size = new Size(Width - T.P(48), Height - T.P(99)), Host = this };
+        _procPage = new ProcessPage(_p) { Location = new Point(T.P(48), T.P(102)), Size = new Size(Width - T.P(48), Height - T.P(102)), Host = this };
         _page.Visible = _activeNav != 1;
         _procPage.Visible = _activeNav == 1;
         Controls.Add(_page);
         Controls.Add(_procPage);
         _chrome = new ChromeLayer(this) { Dock = DockStyle.Fill };
         Controls.Add(_chrome);
+
+        // 标题栏搜索框（进程页真实控件；其他页隐藏）。无边框 TextBox + EM_SETCUEBANNER 占位符。
+        _searchBox = new TextBox
+        {
+            BorderStyle = BorderStyle.None,
+            BackColor = Color.FromArgb(249, 251, 252),
+            ForeColor = ProcTextColor,
+            Font = T.Make(T.FamCjk, 12f),
+            TabStop = true,
+            Visible = false
+        };
+        _searchBox.HandleCreated += (_, _) =>
+            SendMessage(_searchBox.Handle, 0x1501, (IntPtr)1, "键入要搜索的名称、发布者或 PID");
+        _searchBox.TextChanged += (_, _) => _procPage.SetFilter(_searchBox.Text);
+        _searchBox.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.Escape)
+            {
+                if (_searchBox.TextLength > 0) _searchBox.Clear();
+                else _procPage.Focus();
+                e.SuppressKeyPress = true;
+            }
+        };
+        _chrome.Controls.Add(_searchBox);
         if (_activeNav == 1) _procPage.BringToFront(); else _page.BringToFront();
 
         _timer.Tick += (_, _) => { SyncUptime(); _page.Tick(); _procPage.Tick(); };
@@ -500,19 +526,22 @@ public class MainForm : Form
         _chrome?.Invalidate();
     }
 
-    // 页面区域始终跟随客户区：左边距 48 DIP、顶部 99 DIP，右侧/底部随窗口伸缩
+    // 页面区域始终跟随客户区：左边距 48 DIP、顶部 102 DIP（标题栏 52 + 页头 50），右侧/底部随窗口伸缩
     private void LayoutPage()
     {
-        if (_page == null) return;
-        int l = T.P(48), t = T.P(99);
+        int l = T.P(48), t = ContentTop;
         var sz = new Size(Math.Max(0, Width - l), Math.Max(0, Height - t));
-        _page.Location = new Point(l, t);
-        _page.Size = sz;
+        if (_page != null)
+        {
+            _page.Location = new Point(l, t);
+            _page.Size = sz;
+        }
         if (_procPage != null)
         {
             _procPage.Location = new Point(l, t);
             _procPage.Size = sz;
         }
+        LayoutSearchBox();
     }
 
     // 标题栏文字 / “性能”页头 / “运行新任务” 按真机 24H2 截图核对：
@@ -568,7 +597,7 @@ public class MainForm : Form
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
-        if (_activeNav == 1 && _procPage != null && _procPage.HandleKey(keyData)) return true;
+        if (_activeNav == 1 && !_searchBox.Focused && _procPage != null && _procPage.HandleKey(keyData)) return true;
         return base.ProcessCmdKey(ref msg, keyData);
     }
 
@@ -614,16 +643,81 @@ public class MainForm : Form
 
     
     // ---------------- 绘制 ----------------
-    private int TitleH => T.P(48);
+    // 真机 125% 截图像素实测：标题栏 65px=52 DIP，页头 63px≈50 DIP，内容区起点 102 DIP
+    private int TitleH => T.P(52);
     private int RailW => T.P(48);
-    private int HeaderH => T.P(51);
+    private int HeaderH => T.P(50);
+    private int ContentTop => T.P(102);
     private int BtnW => T.P(46);
+    private static Color ProcTextColor => T.Dark ? T.Text : Color.Black;
 
     private Rectangle BtnRect(int i) => new(Width - BtnW * (3 - i), 0, BtnW, TitleH);
     private int[] NavCenters => new[]
     {
         77, 116, 155, 197, 236, 276, 316, 357
     };
+
+    // ---------------- 标题栏搜索框（真机 24H2 进程页顶部 AutoSuggestBox） ----------------
+    private bool SearchBoxVisible => _activeNav == 1 && Width / Math.Max(0.01f, T.Scale) >= 900f;
+
+    private Rectangle SearchBoxRectPx()
+    {
+        int w = T.P(455f), h = T.P(32f);
+        // 真机窗口 1356 DIP 时框左 427 DIP，近似水平居中略偏左；随窗口宽度伸缩，窄窗隐藏
+        int left = Math.Max(T.P(64f), (Width - w) / 2 - T.P(23.5f));
+        int top = (TitleH - h) / 2;
+        return new Rectangle(left, top, w, h);
+    }
+
+    private bool _searchDark;
+    private float _searchScale = -1f;
+
+    private void SyncSearchBoxTheme()
+    {
+        if (_searchBox == null) return;
+        bool dark = T.Dark;
+        float sc = T.Scale;
+        if (dark == _searchDark && Math.Abs(sc - _searchScale) < 0.001f) return;
+        _searchDark = dark;
+        _searchScale = sc;
+        var old = _searchBox.Font;
+        _searchBox.Font = T.Make(T.FamCjk, 12f);
+        old?.Dispose();
+        _searchBox.BackColor = dark ? Color.FromArgb(44, 44, 44) : Color.FromArgb(249, 251, 252);
+        _searchBox.ForeColor = ProcTextColor;
+    }
+
+    private void LayoutSearchBox()
+    {
+        if (_searchBox == null) return;
+        SyncSearchBoxTheme();
+        bool show = SearchBoxVisible;
+        _searchBox.Visible = show;
+        if (!show) return;
+        var r = SearchBoxRectPx();
+        int x = r.Left + T.P(46f);
+        int w = Math.Max(40, r.Right - T.P(10f) - x);
+        int preferred = Math.Max(T.P(20f), _searchBox.PreferredHeight);
+        int h = Math.Min(r.Height - T.P(4f), preferred);
+        int y = r.Top + (r.Height - h) / 2;
+        _searchBox.SetBounds(x, y, w, h);
+    }
+
+    private void DrawSearchBox(Graphics g)
+    {
+        if (!SearchBoxVisible) return;
+        var r = SearchBoxRectPx();
+        bool dark = T.Dark;
+        Color fill = dark ? Color.FromArgb(44, 44, 44) : Color.FromArgb(249, 251, 252);
+        FillRound(g, r, fill, T.P(4));
+        if (dark)
+        {
+            using var border = new Pen(Color.FromArgb(60, 60, 60), 1);
+            g.DrawRectangle(border, r.X, r.Y, r.Width - 1, r.Height - 1);
+        }
+        // 搜索图标在框左内，占位符由 TextBox cue banner 绘制
+        DrawGlyph(g, "\uE721", (r.Left / T.Scale) + 22.4f, r.Top / T.Scale + 16f, 14f, T.Sub);
+    }
 
     internal void DrawChrome(Graphics g)
     {
@@ -659,8 +753,11 @@ public class MainForm : Form
         }
 
         // 标题栏图标按真机可见包围盒 20×16px @1700 宽、可见区左上 (22,22) 绘制（256px 高清源，不再模糊）
-        DrawIcon(g, _icoApp, 17.4f, 15.3f, 16.4f);
-        DrawText(g, "任务管理器", _fTitle, T.Text, T.P(54), T.P(17));
+        DrawIcon(g, _icoApp, 17.4f, 17.2f, 16.4f);
+        DrawText(g, "任务管理器", _fTitle, ProcTextColor, T.P(54), T.P(18));
+
+        // 标题栏搜索框
+        DrawSearchBox(g);
 
         // 窗口按钮
         DrawCaption(g, 0, "\uE921");
@@ -700,26 +797,36 @@ public class MainForm : Form
             g.DrawRectangle(pen, new Rectangle(0, 0, Width - 1, Height - 1));
     }
 
+    // 真机页头标题“进程/性能”为雅黑 Bold 14 DIP，DirectWrite 字形比 GDI+ 宽约 12%：横向微拉伸对齐实测 36×17px
+    private void DrawHeaderTitle(Graphics g, string text, int x, int y)
+    {
+        var st = g.Save();
+        g.TranslateTransform(x, y);
+        g.ScaleTransform(1.09f, 1f);
+        DrawText(g, text, _fHeader, T.Text, 0, 0);
+        g.Restore(st);
+    }
+
     private void DrawPerfHeader(Graphics g, int hy)
     {
-        DrawText(g, "性能", _fHeader, T.Text, T.P(62), hy + T.P(20));
+        DrawHeaderTitle(g, "性能", T.P(60.4f), hy + T.P(16));
 
         // 运行新任务（右对齐：图标 + 文字 + 竖线 + 三点）
         string run = "运行新任务";
         var sz = g.MeasureString(run, _fRun);
         int rx = Width - T.P(59.5f) - (int)sz.Width;
-        int ry = hy + T.P(20);
+        int ry = hy + T.P(16);
         DrawGlyph(g, GRun, Width / T.Scale - 138.4f, 76f, 16f, T.Text);
         DrawText(g, run, _fRun, T.Text, rx, ry);
 
         // 页头右侧竖向分隔线
         using (var pen = new Pen(T.HeaderSep, 1))
-            g.DrawLine(pen, Width - T.P(49.6f), hy + T.P(11), Width - T.P(49.6f), hy + T.P(34));
+            g.DrawLine(pen, Width - T.P(49.6f), hy + T.P(8), Width - T.P(49.6f), hy + T.P(30.4f));
 
         // “…” 三点
         using (var br = new SolidBrush(T.Text))
         {
-            float cyDots = hy + T.P(27.2f);
+            float cyDots = hy + T.P(23.2f);
             float rDot = T.Q(1.5f);
             for (int i = 0; i < 3; i++)
             {
@@ -731,14 +838,17 @@ public class MainForm : Form
 
     private void DrawProcHeader(Graphics g, int hy)
     {
-        DrawText(g, "进程", _fHeader, T.Text, T.P(62), hy + T.P(20));
+        DrawHeaderTitle(g, "进程", T.P(60.4f), hy + T.P(16));
+        // “运行新任务”右侧竖向分隔线（真机窗口右偏移 242.4 DIP，高约 30.4 DIP）
+        using (var pen = new Pen(T.HeaderLine, 1))
+            g.DrawLine(pen, Width - T.P(242.4f), hy + T.P(8f), Width - T.P(242.4f), hy + T.P(38.4f));
         bool sel = _procPage.HasSelection;
         DrawCmdButton(g, ProcRunRect, GRun, "运行新任务", true, _hot == 200);
         DrawCmdButton(g, ProcEndRect, GEnd, "结束任务", sel, _hot == 201);
         DrawCmdButton(g, ProcEffRect, GEff, "效率模式", sel, _hot == 202);
         var dr = ProcDotsRect;
         if (_hot == 203) FillRound(g, dr, T.HoverRow, T.P(4));
-        using (var br = new SolidBrush(T.Text))
+        using (var br = new SolidBrush(ProcTextColor))
         {
             float cyDots = dr.Top + dr.Height / 2f;
             float rDot = T.Q(1.5f);
@@ -754,31 +864,31 @@ public class MainForm : Form
     private void DrawCmdButton(Graphics g, Rectangle r, string glyph, string text, bool enabled, bool hot)
     {
         if (enabled && hot) FillRound(g, r, T.HoverRow, T.P(4));
-        Color fg = enabled ? T.Text : T.MenuDisabled;
+        Color fg = enabled ? ProcTextColor : T.MenuDisabled;
         DrawGlyph(g, glyph, (r.Left + T.P(18)) / T.Scale, (r.Top + r.Height / 2f) / T.Scale, 15f, fg);
         DrawText(g, text, _fRun, fg, r.Left + T.P(32), r.Top + T.P(13));
     }
 
-    // 进程页页头命令按钮矩形（像素坐标）
+    // 进程页页头命令按钮矩形（像素坐标，按真机截图像素测量以窗口右缘为基准）
     internal Rectangle ProcDotsRect
     {
         get
         {
             int w = T.P(38), h = T.P(42);
-            return new Rectangle(Width - T.P(10) - w, TitleH + T.P(4), w, h);
+            return new Rectangle(Width - T.P(7) - w, TitleH + T.P(4), w, h);
         }
     }
     internal Rectangle ProcEffRect
     {
-        get { var d = ProcDotsRect; int w = T.P(112); return new Rectangle(d.Left - T.P(4) - w, d.Top, w, d.Height); }
+        get { var d = ProcDotsRect; int w = T.P(92); return new Rectangle(d.Left - T.P(5) - w, d.Top, w, d.Height); }
     }
     internal Rectangle ProcEndRect
     {
-        get { var e = ProcEffRect; int w = T.P(96); return new Rectangle(e.Left - T.P(4) - w, e.Top, w, e.Height); }
+        get { var e = ProcEffRect; int w = T.P(96); return new Rectangle(e.Left - w, e.Top, w, e.Height); }
     }
     internal Rectangle ProcRunRect
     {
-        get { var e = ProcEndRect; int w = T.P(126); return new Rectangle(e.Left - T.P(4) - w, e.Top, w, e.Height); }
+        get { var e = ProcEndRect; int w = T.P(100.4f); return new Rectangle(Width - T.P(250.4f) - w, e.Top, w, e.Height); }
     }
 
     internal void SetHover(int v) { if (_hover != v) { _hover = v; _chrome.Invalidate(); } }
@@ -796,6 +906,7 @@ public class MainForm : Form
         if (proc) _procPage.BringToFront(); else _page.BringToFront();
         if (proc) { _procPage.Relayout(); _procPage.Tick(); _procPage.Focus(); }
         else { this.Focus(); }
+        LayoutSearchBox();
         if (_restoreUi) { AppSettings.LastPage = proc ? "proc" : "perf"; AppSettings.Save(); }
         _chrome?.Invalidate();
         Invalidate(true);
@@ -845,7 +956,7 @@ public class MainForm : Form
         }
         using var font = Glyph();
         var size = g.MeasureString(glyph, font);
-        using var brt = new SolidBrush(hov && i == 2 ? Color.White : T.Text);
+        using var brt = new SolidBrush(hov && i == 2 ? Color.White : ProcTextColor);
         g.DrawString(glyph, font, brt, r.X + (r.Width - size.Width) / 2f, r.Y + (r.Height - size.Height) / 2f);
     }
 
@@ -1097,11 +1208,17 @@ public class MainForm : Form
     {
         if (e.Button == MouseButtons.Right)
         {
-            if (e.Y < TitleH || GearRect.Contains(e.Location) || e.Y < T.P(99))
+            if (e.Y < TitleH || GearRect.Contains(e.Location) || e.Y < ContentTop)
                 OpenSettingsMenu(PointToScreen(e.Location));
             return;
         }
         if (e.Button != MouseButtons.Left) return;
+        if (SearchBoxVisible && SearchBoxRectPx().Contains(e.Location))
+        {
+            _searchBox.Focus();
+            _searchBox.SelectAll();
+            return;
+        }
         int h = -1;
         for (int i = 0; i < 3; i++) if (BtnRect(i).Contains(e.Location)) h = i;
         if (h >= 0)

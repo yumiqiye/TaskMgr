@@ -30,10 +30,16 @@ internal sealed class ProcEntry
 // 结束核心进程（如 DCOM 服务器进程启动器）时进入全屏假蓝屏。
 public sealed class ProcessPage : Control
 {
-    private const int HeaderHDip = 46;
+    private const int HeaderHDip = 50;
     private const float GroupHDip = 34f;
     private const float RowHDip = 28f;
     private const float IndentDip = 18f;
+    // 真机 125% 截图像素实测：列宽 291/150/91/140/91/91/91 px = 232.8/120/72.8/112/72.8/72.8/72.8 DIP
+    private const float ColNameDip = 232.8f;
+    private const float ColStatusDip = 120f;
+    private const float ColCpuDip = 72.8f;
+    private const float ColMemDip = 112f;
+    private const float ColResDip = 72.8f;
 
     private readonly Profile _p;
     private readonly List<ProcEntry> _entries = new();
@@ -42,9 +48,10 @@ public sealed class ProcessPage : Control
     private readonly Random _rnd = new();
 
     private ProcEntry? _selected, _hover;
-    private int _sortCol;                 // 0 名称 1 状态 2 CPU 3 内存 4 磁盘 5 网络 6 GPU
-    private bool _sortAsc = true;
-    private bool _groupByType = true;
+    private string _filter = "";
+    private int _sortCol = 3;             // 默认按内存降序（真机进程页默认视图）
+    private bool _sortAsc = false;
+    private bool _groupByType = false;
     private float _scroll;
     private float _contentH;
     private bool _dragThumb;
@@ -55,7 +62,7 @@ public sealed class ProcessPage : Control
     private double _memPctCur;
     private bool _hasBase;
 
-    private Font _fRow = null!, _fNum = null!, _fGroup = null!, _fGroupLatin = null!, _fHeadVal = null!, _fHeadCap = null!, _fFallback = null!;
+    private Font _fRow = null!, _fNum = null!, _fGroup = null!, _fGroupLatin = null!, _fHeadVal = null!, _fHeadCap = null!, _fHeadCjk = null!, _fCjkRow = null!, _fFallback = null!;
     private bool _fontsBuilt;
 
     internal MainForm? Host;
@@ -107,6 +114,15 @@ public sealed class ProcessPage : Control
         Invalidate();
     }
 
+    public void SetFilter(string? query)
+    {
+        string q = (query ?? "").Trim();
+        if (q == _filter) return;
+        _filter = q;
+        RebuildRows();
+        Invalidate();
+    }
+
     private void EnsureFonts()
     {
         if (_fontsBuilt) return;
@@ -116,10 +132,12 @@ public sealed class ProcessPage : Control
         // 分组标题 Segoe UI Semibold 16（中文回退雅黑 Bold 16）、列表头大数值 Semibold 16、列名 12。
         _fRow = T.Make(T.FamLatin, 12.5f);
         _fNum = T.Make(T.FamLatin, 12.5f);
+        _fCjkRow = T.Make(T.FamCjk, 12f);
         _fGroup = T.Make(T.FamCjk, 16f, FontStyle.Bold);
         _fGroupLatin = T.Make(T.FamLatinSemi, 16f);
         _fHeadVal = T.Make(T.FamLatinSemi, 16f);
         _fHeadCap = T.Make(T.FamLatin, 12f);
+        _fHeadCjk = T.Make(T.FamCjk, 12f);
         _fFallback = T.Make(T.FamLatinSemi, 7f);
     }
 
@@ -130,7 +148,7 @@ public sealed class ProcessPage : Control
             foreach (var img in _icons.Values) { try { img?.Dispose(); } catch { } }
             _icons.Clear();
             _fRow?.Dispose(); _fNum?.Dispose(); _fGroup?.Dispose(); _fGroupLatin?.Dispose();
-            _fHeadVal?.Dispose(); _fHeadCap?.Dispose(); _fFallback?.Dispose();
+            _fHeadVal?.Dispose(); _fHeadCap?.Dispose(); _fHeadCjk?.Dispose(); _fCjkRow?.Dispose(); _fFallback?.Dispose();
         }
         base.Dispose(disposing);
     }
@@ -491,6 +509,16 @@ public sealed class ProcessPage : Control
         return r;
     }
 
+    private bool FilterActive => _filter.Length > 0;
+
+    private bool EntryMatches(ProcEntry e)
+        => !FilterActive
+           || e.Name.Contains(_filter, StringComparison.OrdinalIgnoreCase)
+           || e.Pid.ToString(System.Globalization.CultureInfo.InvariantCulture).Contains(_filter, StringComparison.Ordinal);
+
+    private bool EntryOrChildMatches(ProcEntry e)
+        => EntryMatches(e) || e.Children.Any(EntryMatches);
+
     private void RebuildRows()
     {
         _rows.Clear();
@@ -499,7 +527,7 @@ public sealed class ProcessPage : Control
         {
             foreach (string g in new[] { "app", "bg", "win" })
             {
-                var list = _entries.Where(e => e.Group == g).ToList();
+                var list = _entries.Where(e => e.Group == g && EntryOrChildMatches(e)).ToList();
                 if (list.Count == 0) continue;
                 list.Sort(CompareEntries);
                 _rows.Add(new VisRow { Header = true, Title = $"{GroupTitle(g)} ({list.Count})", Y = y, H = GroupHDip });
@@ -509,7 +537,7 @@ public sealed class ProcessPage : Control
         }
         else
         {
-            var list = _entries.ToList();
+            var list = _entries.Where(EntryOrChildMatches).ToList();
             list.Sort(CompareEntries);
             foreach (var e in list) AddEntryRows(e, 0, ref y);
         }
@@ -521,8 +549,9 @@ public sealed class ProcessPage : Control
     {
         _rows.Add(new VisRow { Entry = e, Depth = depth, Y = y, H = RowHDip });
         y += RowHDip;
-        if (e.Expanded && e.Children.Count > 0)
-            foreach (var c in e.Children) AddEntryRows(c, depth + 1, ref y);
+        if (e.Children.Count > 0 && (e.Expanded || FilterActive))
+            foreach (var c in e.Children)
+                if (!FilterActive || EntryMatches(c)) AddEntryRows(c, depth + 1, ref y);
     }
 
     private void EnsureVisible(ProcEntry e)
@@ -545,19 +574,22 @@ public sealed class ProcessPage : Control
     }
 
     // ---------------- 列布局 ----------------
+    // 真机任务管理器列宽固定、靠左排列，宽窗口右侧留白；窗口过窄时才收缩名称列/隐藏状态列。
     private Cols ComputeCols()
     {
         float w = Width / Math.Max(0.01f, T.Scale);
         bool showStatus = w >= 980f;
-        float cpu = w < 860f ? 68f : 82f;
-        float mem = w < 860f ? 86f : 98f;
-        float disk = w < 860f ? 76f : 88f;
-        float net = w < 860f ? 76f : 88f;
-        float gpu = w < 860f ? 62f : 78f;
-        float status = showStatus ? 112f : 0f;
-        float fixedW = status + cpu + mem + disk + net + gpu;
-        float name = Math.Max(140f, w - fixedW - 2f);
-        return new Cols { NameW = name, StatusW = status, CpuW = cpu, MemW = mem, DiskW = disk, NetW = net, GpuW = gpu };
+        float status = showStatus ? ColStatusDip : 0f;
+        float name = ColNameDip;
+        float fixedW = status + ColCpuDip + ColMemDip + ColResDip * 3f;
+        if (name + fixedW > w)
+            name = Math.Max(120f, w - fixedW);
+        return new Cols
+        {
+            NameW = name, StatusW = status,
+            CpuW = ColCpuDip, MemW = ColMemDip,
+            DiskW = ColResDip, NetW = ColResDip, GpuW = ColResDip
+        };
     }
 
     // ---------------- 绘制 ----------------
@@ -570,11 +602,14 @@ public sealed class ProcessPage : Control
             (int)Math.Round(a.B + (b.B - a.B) * t));
     }
 
-    private static Color HeatColor(double ratio)
+    // 24H2 真机浅色热力图实测为双档青色：底色 #DFF5F7，高负载格 #B1E7EB
+    // （相对列内最大值 >=35% 且数值达到可感知阈值时高亮）；深色用同色相暗青。
+    private static Color HeatColor(double ratio, int col, double value)
     {
-        ratio = Math.Clamp(ratio, 0, 1);
-        if (T.Dark) return Lerp(Color.FromArgb(44, 47, 33), Color.FromArgb(82, 91, 46), ratio);
-        return Lerp(Color.FromArgb(245, 247, 225), Color.FromArgb(204, 213, 134), ratio);
+        double minVal = col == 1 ? 100.0 : 0.5; // 内存按 MB，其余按 % / MB/秒 / Mbps
+        bool hot = ratio >= 0.30 && value >= minVal;
+        if (T.Dark) return hot ? Color.FromArgb(46, 96, 102) : Color.FromArgb(30, 54, 58);
+        return hot ? Color.FromArgb(177, 231, 235) : Color.FromArgb(223, 245, 247);
     }
 
     private static readonly StringFormat SfLeft = new(StringFormat.GenericTypographic) { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap, Trimming = StringTrimming.EllipsisCharacter };
@@ -587,10 +622,47 @@ public sealed class ProcessPage : Control
         g.DrawString(text, f, br, r, sf);
     }
 
+    // 真机 DirectUI 进程列表正文为纯黑（浅色）；WinUI 页头标题才是 #1B1B1B
+    private static Color ProcText => T.Dark ? T.Text : Color.Black;
+
+    // 进程名按中英文分 run 绘制：西文用 Segoe UI 12.5 DIP，中文用 Microsoft YaHei UI 12 DIP，
+    // 与真机字体链接后的实测字宽一致（"Doubao (16)" 87px、"任务管理器" 72px @125%）。
+    private void DrawNameText(Graphics g, string text, RectangleF rect)
+    {
+        if (string.IsNullOrEmpty(text)) return;
+        var runs = new List<(string s, Font f)>();
+        int i = 0;
+        while (i < text.Length)
+        {
+            bool cjk = text[i] >= 0x2E80;
+            int j = i + 1;
+            while (j < text.Length && (text[j] >= 0x2E80) == cjk) j++;
+            runs.Add((text.Substring(i, j - i), cjk ? _fCjkRow : _fRow));
+            i = j;
+        }
+        using var sf = new StringFormat(StringFormat.GenericTypographic) { FormatFlags = StringFormatFlags.NoWrap };
+        float total = 0;
+        foreach (var run in runs) total += g.MeasureString(run.s, run.f, PointF.Empty, sf).Width;
+        if (total > rect.Width)
+        {
+            // 超长名称按原逻辑做省略号截断
+            DrawTextRect(g, text, _fRow, ProcText, rect, SfLeft);
+            return;
+        }
+        using var br = new SolidBrush(ProcText);
+        float x = rect.X;
+        foreach (var run in runs)
+        {
+            float w = g.MeasureString(run.s, run.f, PointF.Empty, sf).Width;
+            g.DrawString(run.s, run.f, br, new RectangleF(x, rect.Y, w + 4f, rect.Height), SfLeft);
+            x += w;
+        }
+    }
+
     // 分组标题按中英文分段取字体：西文/数字用 Segoe UI Semibold 16，中文用 Microsoft YaHei UI Bold 16
     private void DrawGroupTitle(Graphics g, string text, RectangleF r)
     {
-        using var br = new SolidBrush(T.Text);
+        using var br = new SolidBrush(ProcText);
         float x = r.X;
         int i = 0;
         while (i < text.Length && x < r.Right)
@@ -651,8 +723,10 @@ public sealed class ProcessPage : Control
         if (_rows.Count == 0) return;
 
         double maxCpu = 0.01, maxMem = 0.01, maxDisk = 0.01, maxNet = 0.01, maxGpu = 0.01;
-        foreach (var en0 in _entries)
+        foreach (var row0 in _rows)
         {
+            var en0 = row0.Entry;
+            if (en0 == null) continue;
             maxCpu = Math.Max(maxCpu, en0.Cpu); maxMem = Math.Max(maxMem, en0.MemMb);
             maxDisk = Math.Max(maxDisk, en0.DiskMbps); maxNet = Math.Max(maxNet, en0.NetMbps);
             maxGpu = Math.Max(maxGpu, en0.GpuPct);
@@ -697,16 +771,18 @@ public sealed class ProcessPage : Control
                 cols.NameW + cols.StatusW + cols.CpuW + cols.MemW + cols.DiskW + cols.NetW };
             float[] ws = { cols.CpuW, cols.MemW, cols.DiskW, cols.NetW, cols.GpuW };
             double[] ratios = { en.Cpu / maxCpu, en.MemMb / maxMem, en.DiskMbps / maxDisk, en.NetMbps / maxNet, en.GpuPct / maxGpu };
+            double[] rawVals = { en.Cpu, en.MemMb, en.DiskMbps, en.NetMbps, en.GpuPct };
             string[] vals = { FormatCpu(en.Cpu), FormatMem(en.MemMb), FormatDisk(en.DiskMbps), FormatNet(en.NetMbps), FormatGpu(en.GpuPct) };
             Color selTint = T.Pill;
             for (int c = 0; c < 5; c++)
             {
-                Color hc = HeatColor(ratios[c]);
+                Color hc = HeatColor(ratios[c], c, rawVals[c]);
                 if (sel) hc = Lerp(hc, selTint, 0.38);
                 using var b = new SolidBrush(hc);
                 g.FillRectangle(b, T.P(xs[c]), y, T.P(ws[c]) + 1, h);
-                var tr = new RectangleF(T.P(xs[c]), y, T.P(ws[c] - 14f), h);
-                DrawTextRect(g, vals[c], _fNum, T.Text, tr, SfRight);
+                // 真机数值右对齐，距列右边线约 7 DIP
+                var tr = new RectangleF(T.P(xs[c]), y, T.P(ws[c] - 7f), h);
+                DrawTextRect(g, vals[c], _fNum, ProcText, tr, SfRight);
             }
 
             // 展开箭头
@@ -721,33 +797,60 @@ public sealed class ProcessPage : Control
             // 名称
             float nameX = 60f + indent;
             float nameW = Math.Max(20, cols.NameW - nameX - 4f);
-            DrawTextRect(g, en.Name, _fRow, T.Text, new RectangleF(T.P(nameX), y, T.P(nameW), h), SfLeft);
+            DrawNameText(g, en.Name, new RectangleF(T.P(nameX), y, T.P(nameW), h));
 
-            // 状态（效率模式 / 已暂停）
+            // 状态（效率模式 / 已暂停）：真机靠状态列右侧，距右边线约 19 DIP（中心）
             if (cols.ShowStatus && (en.Efficiency || en.Paused))
             {
                 Color sc = en.Paused ? T.Accent : (T.Dark ? Color.FromArgb(110, 205, 125) : Color.FromArgb(47, 133, 62));
                 string glyph = en.Paused ? "\uE769" : "\uF1E8";
-                DrawGlyph(g, glyph, cols.NameW + cols.StatusW * 0.5f, cyDip, 13f, sc);
+                DrawGlyph(g, glyph, cols.NameW + cols.StatusW - 19f, cyDip, 14f, sc);
             }
         }
 
         g.Restore(savedState);
         DrawScrollbar(g, headerPx, cols);
+        DrawGridLines(g, cols);
+    }
+
+    // 真机列分隔线贯穿表头与所有行（1px 浅灰竖线，名称/状态/各资源列之间以及 GPU 右边界）
+    private void DrawGridLines(Graphics g, Cols cols)
+    {
+        var xs = new List<float>();
+        if (cols.ShowStatus)
+        {
+            xs.Add(cols.NameW);
+            xs.Add(cols.NameW + cols.StatusW);
+        }
+        else xs.Add(cols.NameW);
+        float x = cols.NameW + cols.StatusW + cols.CpuW;
+        xs.Add(x); x += cols.MemW; xs.Add(x); x += cols.DiskW; xs.Add(x); x += cols.NetW; xs.Add(x); x += cols.GpuW; xs.Add(x);
+        using var pen = new Pen(T.HeaderSep, 1);
+        int limit = Width - T.P(14);
+        foreach (float xd in xs)
+        {
+            int xp = T.P(xd);
+            if (xp <= 0 || xp >= limit) continue;
+            g.DrawLine(pen, xp, 0, xp, Height);
+        }
     }
 
     private void DrawTableHeader(Graphics g, Cols cols)
     {
         int headerPx = T.P(HeaderHDip);
-        using (var line = new Pen(T.HeaderLine, 1))
+        using (var line = new Pen(T.HeaderSep, 1))
             g.DrawLine(line, 0, headerPx - 1, Width, headerPx - 1);
 
-        float yTop = 3f, hTop = 21f, yBot = 24.5f, hBot = 19f;
-        DrawTextRect(g, "名称", _fHeadCap, T.Sub, new RectangleF(T.P(18), T.P(yBot), T.P(Math.Max(40, cols.NameW - 24)), T.P(hBot)), SfLeft);
-        if (_sortCol == 0) DrawSortMark(g, cols.NameW * 0.5f, 11f);
+        // 真机表头：大百分比在上、说明在下；资源列均右对齐（右侧留白 8 DIP），名称左对齐、状态左对齐
+        float yTop = 4f, hTop = 24f, yBot = 31.5f, hBot = 15f;
+        DrawTextRect(g, "名称", _fHeadCjk, T.Sub, new RectangleF(T.P(14), T.P(yBot), T.P(Math.Max(40, cols.NameW - 20)), T.P(hBot)), SfLeft);
+        if (_sortCol == 0) DrawSortMark(g, 15.2f, 9.2f);
 
         if (cols.ShowStatus)
-            DrawTextRect(g, "状态", _fHeadCap, T.Sub, new RectangleF(T.P(cols.NameW), T.P(yBot), T.P(cols.StatusW), T.P(hBot)), SfCenter);
+        {
+            DrawTextRect(g, "状态", _fHeadCjk, T.Sub, new RectangleF(T.P(cols.NameW + 7f), T.P(yBot), T.P(Math.Max(40, cols.StatusW - 12)), T.P(hBot)), SfLeft);
+            if (_sortCol == 1) DrawSortMark(g, cols.NameW + 15.2f, 9.2f);
+        }
 
         float baseX = cols.NameW + cols.StatusW;
         (float x, float w, string cap, string val, int col)[] defs =
@@ -760,13 +863,11 @@ public sealed class ProcessPage : Control
         };
         foreach (var d in defs)
         {
-            DrawTextRect(g, d.val, _fHeadVal, T.Text, new RectangleF(T.P(d.x), T.P(yTop), T.P(d.w), T.P(hTop)), SfCenter);
-            DrawTextRect(g, d.cap, _fHeadCap, T.Sub, new RectangleF(T.P(d.x), T.P(yBot), T.P(d.w), T.P(hBot)), SfCenter);
-            if (_sortCol == d.col)
-            {
-                float tw = MeasureDip(g, d.cap, _fHeadCap);
-                DrawSortMark(g, d.x + d.w * 0.5f + tw * 0.5f + 6f, 30f);
-            }
+            const float rightPad = 8f;
+            float w = Math.Max(20f, d.w - rightPad);
+            DrawTextRect(g, d.val, _fHeadVal, ProcText, new RectangleF(T.P(d.x), T.P(yTop), T.P(w), T.P(hTop)), SfRight);
+            DrawTextRect(g, d.cap, T.HasCjk(d.cap) ? _fHeadCjk : _fHeadCap, T.Sub, new RectangleF(T.P(d.x), T.P(yBot), T.P(w), T.P(hBot)), SfRight);
+            if (_sortCol == d.col) DrawSortMark(g, d.x + 15.2f, 9.2f);
         }
     }
 
@@ -1361,7 +1462,7 @@ public sealed class BsodForm : Form
             g.DrawString(":(", _fFace, wb, left, Height * 0.065f);
 
         // 主提示
-        string msg = "你的设备遇到问题，需要重启。我们只收集某些错误信息，然后为你重新启动。";
+        string msg = "你的设备遇到问题，需要重启。我们只假装收集某些错误信息，然后为你重新蓝屏。";
         using (var wb = new SolidBrush(Color.White))
         {
             var mr = new RectangleF(left, Height * 0.235f, Width * 0.44f, Height * 0.16f);
