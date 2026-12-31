@@ -765,6 +765,9 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
 
     public void Tick()
     {
+        // 编辑窗口打开期间定时器仍在运行，增删设备后需要先把数值数组和游走器同步到最新设备数量，
+        // 避免用旧长度访问新生成的波动范围数组（IndexOutOfRangeException）。
+        EnsureArrays();
         if (_rangeTransition != null) _rangeTransition.Step++;
         var R = CurrentRanges();
         if (_rangeTransition != null && _rangeTransition.Step >= ScenarioTicks) _rangeTransition = null;
@@ -777,27 +780,33 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
         MemUsed = Math.Round(_dMem.Next(rnd, R.MemLo, R.MemHi, 0, Math.Max(0.1, P.Mem.TotalGb), 0.55), 1);
         for (int i = 0; i < DiskLoad.Length; i++)
         {
-            DiskLoad[i] = Math.Round(_dDisk[i].Next(rnd, R.DiskLdLo[i], R.DiskLdHi[i], 0, 100, 1.3, 0.04, 0.12), 1);
-            DiskResp[i] = Math.Round(_dDiskResp[i].Next(rnd, R.RespLo[i], R.RespHi[i], 0, 10000, 1.4, 0.05, 0.15), 1);
-            DiskRead[i] = _dDiskRead[i].Next(rnd, R.ReadLo[i], R.ReadHi[i], 0, 1e9, 1.25, 0.035, 0.12);
-            DiskWrite[i] = _dDiskWrite[i].Next(rnd, R.WriteLo[i], R.WriteHi[i], 0, 1e9, 1.25, 0.035, 0.12);
+            int ri = Math.Min(i, R.DiskLdLo.Length - 1);
+            DiskLoad[i] = Math.Round(_dDisk[i].Next(rnd, R.DiskLdLo[ri], R.DiskLdHi[ri], 0, 100, 1.3, 0.04, 0.12), 1);
+            DiskResp[i] = Math.Round(_dDiskResp[i].Next(rnd, R.RespLo[ri], R.RespHi[ri], 0, 10000, 1.4, 0.05, 0.15), 1);
+            DiskRead[i] = _dDiskRead[i].Next(rnd, R.ReadLo[ri], R.ReadHi[ri], 0, 1e9, 1.25, 0.035, 0.12);
+            DiskWrite[i] = _dDiskWrite[i].Next(rnd, R.WriteLo[ri], R.WriteHi[ri], 0, 1e9, 1.25, 0.035, 0.12);
         }
         for (int i = 0; i < GpuLoad.Length; i++)
         {
-            GpuLoad[i] = Math.Round(_dGpu[i].Next(rnd, R.GpuLdLo[i], R.GpuLdHi[i], 0, 100, 1.1), 1);
-            GpuTemp[i] = (int)Math.Round(_dGpuTemp[i].Next(rnd, R.TempLo[i], R.TempHi[i], 0, 120, 0.5));
-            GpuDed[i] = Math.Round(_dGpuDed[i].Next(rnd, R.DedLo[i], R.DedHi[i], 0, 1e6, 0.6), 2);
-            GpuShared[i] = Math.Round(_dGpuShared[i].Next(rnd, R.SharedLo[i], R.SharedHi[i], 0, 1e6, 0.6), 2);
+            int ri = Math.Min(i, R.GpuLdLo.Length - 1);
+            GpuLoad[i] = Math.Round(_dGpu[i].Next(rnd, R.GpuLdLo[ri], R.GpuLdHi[ri], 0, 100, 1.1), 1);
+            GpuTemp[i] = (int)Math.Round(_dGpuTemp[i].Next(rnd, R.TempLo[ri], R.TempHi[ri], 0, 120, 0.5));
+            GpuDed[i] = Math.Round(_dGpuDed[i].Next(rnd, R.DedLo[ri], R.DedHi[ri], 0, 1e6, 0.6), 2);
+            GpuShared[i] = Math.Round(_dGpuShared[i].Next(rnd, R.SharedLo[ri], R.SharedHi[ri], 0, 1e6, 0.6), 2);
         }
         for (int i = 0; i < ExtraLoad.Length; i++)
-            ExtraLoad[i] = Math.Round(_dExtra[i].Next(rnd, R.ExtraLo[i], R.ExtraHi[i], 0, 100, 1.1), 1);
+        {
+            int ri = Math.Min(i, R.ExtraLo.Length - 1);
+            ExtraLoad[i] = Math.Round(_dExtra[i].Next(rnd, R.ExtraLo[ri], R.ExtraHi[ri], 0, 100, 1.1), 1);
+        }
         for (int i = 0; i < NetSend.Length; i++)
         {
             var n = i < P.Nets.Count ? P.Nets[i] : new NetSpec();
+            int ri = Math.Min(i, R.NetSLo.Length - 1);
             if (n.Active)
             {
-                NetSend[i] = Math.Round(_dNetS[i].Next(rnd, R.NetSLo[i], R.NetSHi[i], 0, 1e9, 1.4, 0.03, 0.10), 1);
-                NetRecv[i] = Math.Round(_dNetR[i].Next(rnd, R.NetRLo[i], R.NetRHi[i], 0, 1e9, 1.4, 0.03, 0.10), 1);
+                NetSend[i] = Math.Round(_dNetS[i].Next(rnd, R.NetSLo[ri], R.NetSHi[ri], 0, 1e9, 1.4, 0.03, 0.10), 1);
+                NetRecv[i] = Math.Round(_dNetR[i].Next(rnd, R.NetRLo[ri], R.NetRHi[ri], 0, 1e9, 1.4, 0.03, 0.10), 1);
             }
             else { NetSend[i] = 0; NetRecv[i] = 0; _dNetS[i].V = 0; _dNetR[i].V = 0; }
         }
