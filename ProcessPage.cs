@@ -1475,7 +1475,7 @@ public sealed class ProcessPage : Control
     }
 }
 
-// 假蓝屏：全屏经典蓝色停止屏幕（Windows 10/11 旧版布局：:( + 二维码 + 停止代码），ESC 退出
+// 假蓝屏：全屏经典蓝色停止屏幕（Windows 10/11 旧版布局：:( + 二维码 + 停止代码），强制置顶，屏蔽所有按键，仅 F5+F6 关闭
 public sealed class BsodForm : Form
 {
     internal static int OpenCount;
@@ -1485,6 +1485,7 @@ public sealed class BsodForm : Form
     private float _progress;
     private bool _escaped;
     private bool _cursorHidden;
+    private bool _f5Down, _f6Down;
     private Font _fFace = null!, _fMsg = null!, _fProg = null!, _fSmall = null!;
     private const string StopUrl = "https://www.windows.com/stopcode";
 
@@ -1509,6 +1510,7 @@ public sealed class BsodForm : Form
         try { Cursor = Cursors.Default; } catch { }
         _timer.Tick += (_, _) =>
         {
+            if (!_escaped && IsHandleCreated && !TopMost) TopMost = true;
             if (_progress >= 100f) { _timer.Stop(); return; }
             _progress = Math.Min(100f, _progress + 0.85f);
             Invalidate();
@@ -1529,10 +1531,27 @@ public sealed class BsodForm : Form
     {
         base.OnShown(e);
         UpdateFonts();
+        TopMost = true;
+        BringToFront();
         Activate();
         Focus();
         try { Cursor.Hide(); _cursorHidden = true; } catch { }
         _timer.Start();
+    }
+
+    protected override void OnDeactivate(EventArgs e)
+    {
+        base.OnDeactivate(e);
+        if (_escaped || IsDisposed || !IsHandleCreated) return;
+        // 强制保持置顶并夺回焦点，避免被其他窗口盖住或抢走输入
+        BeginInvoke(new Action(() =>
+        {
+            if (_escaped || IsDisposed) return;
+            TopMost = true;
+            BringToFront();
+            Activate();
+            Focus();
+        }));
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e)
@@ -1559,13 +1578,65 @@ public sealed class BsodForm : Form
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
-        if ((keyData & Keys.KeyCode) == Keys.Escape)
+        // 吞掉所有按键（含 Alt+F4 / ESC / Win 键），仅同时按下 F5+F6 关闭蓝屏
+        var code = keyData & Keys.KeyCode;
+        if (code == Keys.F5) _f5Down = true;
+        else if (code == Keys.F6) _f6Down = true;
+        if (_f5Down && _f6Down)
         {
             _escaped = true;
             Close();
-            return true;
         }
-        return base.ProcessCmdKey(ref msg, keyData);
+        return true;
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        const int WM_KEYUP = 0x0101, WM_SYSKEYUP = 0x0105;
+        const int WM_KEYDOWN = 0x0100, WM_SYSKEYDOWN = 0x0104;
+        switch (m.Msg)
+        {
+            case WM_KEYDOWN:
+            case WM_SYSKEYDOWN:
+            {
+                int vk = (int)m.WParam;
+                if (vk == (int)Keys.F5) _f5Down = true;
+                else if (vk == (int)Keys.F6) _f6Down = true;
+                if (_f5Down && _f6Down) { _escaped = true; Close(); }
+                return;
+            }
+            case WM_KEYUP:
+            case WM_SYSKEYUP:
+            {
+                int vk = (int)m.WParam;
+                if (vk == (int)Keys.F5) _f5Down = false;
+                else if (vk == (int)Keys.F6) _f6Down = false;
+                return;
+            }
+            // 屏蔽字符输入、系统命令（关闭/最小化/任务切换）、右键菜单、鼠标按键与滚轮
+            case 0x0102: // WM_CHAR
+            case 0x0106: // WM_SYSCHAR
+            case 0x0107: // WM_SYSCOMMAND
+            case 0x007B: // WM_CONTEXTMENU
+            case 0x0201: // WM_LBUTTONDOWN
+            case 0x0202: // WM_LBUTTONUP
+            case 0x0203: // WM_LBUTTONDBLCLK
+            case 0x0204: // WM_RBUTTONDOWN
+            case 0x0205: // WM_RBUTTONUP
+            case 0x0206: // WM_RBUTTONDBLCLK
+            case 0x0207: // WM_MBUTTONDOWN
+            case 0x0208: // WM_MBUTTONUP
+            case 0x0209: // WM_MBUTTONDBLCLK
+            case 0x020A: // WM_MOUSEWHEEL
+            case 0x020E: // WM_MOUSEHWHEEL
+            case 0x00A0: // WM_NCMOUSEMOVE
+            case 0x00A1: // WM_NCLBUTTONDOWN
+            case 0x00A2: // WM_NCLBUTTONUP
+            case 0x00A4: // WM_NCRBUTTONDOWN
+            case 0x00A5: // WM_NCRBUTTONUP
+                return;
+        }
+        base.WndProc(ref m);
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
