@@ -165,6 +165,15 @@ public sealed class ProcessPage : Control
     private ProcEntry Add(string group, string name, string iconKey, double cpuW, double memW,
         double diskW, double netW, double gpuW, Color color, string glyph = "", bool critical = false, string stopCode = "CRITICAL_PROCESS_DIED")
     {
+        // 按真机任务管理器的系统图标归类：服务主机 / 搜索 / 设置 / Windows 安全中心
+        if (iconKey == "generic")
+        {
+            if (name.StartsWith("服务主机", StringComparison.Ordinal)) iconKey = "service";
+            else if (name == "Search") iconKey = "search";
+            else if (name == "SystemSettings") iconKey = "settings";
+            else if (name.Contains("Security", StringComparison.OrdinalIgnoreCase) || name.Contains("Antimalware", StringComparison.OrdinalIgnoreCase)) iconKey = "shield";
+            else if (name == "OneDrive") iconKey = "onedrive";
+        }
         var e = new ProcEntry
         {
             Name = name, Group = group, IconKey = iconKey, FallbackColor = color, Glyph = glyph,
@@ -260,24 +269,24 @@ public sealed class ProcessPage : Control
         Add("bg", "服务主机: SysMain", "generic", 0.2, 1.2, 0.5, 0, 0, C(64, 130, 190));
         if (nv)
         {
-            Add("bg", "NVIDIA Container", "generic", 0.05, 0.24, 0, 0, 0, C(118, 185, 0), "N");
-            Add("bg", "NVIDIA Display Container LS", "generic", 0, 0.22, 0, 0, 0, C(118, 185, 0), "N");
-            Add("bg", "NVIDIA Share", "generic", 0, 0.2, 0, 0, 0.15, C(118, 185, 0), "N");
+            Add("bg", "NVIDIA Container", "nvidia", 0.05, 0.24, 0, 0, 0, C(118, 185, 0), "N");
+            Add("bg", "NVIDIA Display Container LS", "nvidia", 0, 0.22, 0, 0, 0, C(118, 185, 0), "N");
+            Add("bg", "NVIDIA Share", "nvidia", 0, 0.2, 0, 0, 0.15, C(118, 185, 0), "N");
         }
         if (amd)
         {
-            Add("bg", "AMD External Events Utility", "generic", 0, 0.18, 0, 0, 0, C(237, 28, 36), "A");
-            Add("bg", "AMD Software: Adrenalin Edition", "generic", 0, 0.36, 0, 0, 0.1, C(237, 28, 36), "A");
+            Add("bg", "AMD External Events Utility", "amd", 0, 0.18, 0, 0, 0, C(237, 28, 36), "A");
+            Add("bg", "AMD Software: Adrenalin Edition", "amd", 0, 0.36, 0, 0, 0.1, C(237, 28, 36), "A");
         }
         if (!server)
         {
             Add("bg", "ArmouryCrate.Service", "generic", 0.05, 0.42, 0.1, 0, 0, C(49, 67, 91), "A");
             Add("bg", "ArmouryCrate.UserSessionHelper", "generic", 0, 0.14, 0, 0, 0, C(49, 67, 91), "A");
             Add("bg", "LightingService", "generic", 0, 0.12, 0, 0, 0, C(49, 67, 91), "L");
-            Add("bg", "Wallpaper Engine", "generic", 0.35, 0.62, 0.1, 0, 0.45, C(33, 93, 110), "W");
-            Add("bg", "Everything", "generic", 0, 0.15, 0, 0, 0, C(230, 126, 34), "E");
-            Add("bg", "Steam Client Service", "generic", 0, 0.13, 0, 0, 0, C(23, 38, 56), "S");
-            Add("bg", "WeChatAppEx", "generic", 0, 0.4, 0, 0, 0.05, C(7, 193, 96), "微");
+            Add("bg", "Wallpaper Engine", "wallpaper", 0.35, 0.62, 0.1, 0, 0.45, C(33, 93, 110), "\uE7F4");
+            Add("bg", "Everything", "everything", 0, 0.15, 0, 0, 0, C(230, 126, 34), "\uE721");
+            Add("bg", "Steam Client Service", "steam", 0, 0.13, 0, 0, 0, C(23, 38, 56), "S");
+            Add("bg", "WeChatAppEx", "wechat", 0, 0.4, 0, 0, 0.05, C(7, 193, 96), "微");
         }
         if (server)
         {
@@ -905,6 +914,15 @@ public sealed class ProcessPage : Control
     private void DrawProcessIcon(Graphics g, ProcEntry e, float xDip, float cyDip)
     {
         var rect = new Rectangle(T.P(xDip), T.P(cyDip - 8f), T.P(16f), T.P(16f));
+        float cx = xDip + 8f;
+        switch (e.IconKey)
+        {
+            case "service": DrawServiceHostIcon(g, rect); return;
+            case "search": DrawGlyph(g, "\uE721", cx, cyDip, 13f, Color.FromArgb(107, 107, 107)); return;
+            case "settings": DrawSettingsIcon(g, rect); return;
+            case "shield": DrawShieldIcon(g, rect); return;
+            case "onedrive": DrawGlyph(g, "\uE753", cx, cyDip, 14.5f, Color.FromArgb(0, 120, 212)); return;
+        }
         if (e.IconKey == "generic" || e.IconKey == "userapp")
         {
             if (e.IconKey == "userapp" || string.IsNullOrEmpty(e.Glyph)) { DrawGenericIcon(g, rect); return; }
@@ -922,19 +940,120 @@ public sealed class ProcessPage : Control
         else DrawFallbackIcon(g, e, rect);
     }
 
+    // 与真机 24H2 进程页一致的“通用应用窗口”占位图标：灰框白窗、灰色标题条、中央蓝色方块、两侧灰线
     private static void DrawGenericIcon(Graphics g, Rectangle r)
     {
-        // Windows 通用进程小图标（浅色窗口 + 蓝色标题条）
-        using var bg = new SolidBrush(T.Dark ? Color.FromArgb(210, 220, 232) : Color.FromArgb(246, 249, 253));
-        using var border = new Pen(Color.FromArgb(113, 145, 184), Math.Max(1f, T.Q(1f)));
-        using var bar = new SolidBrush(Color.FromArgb(56, 118, 190));
-        using var line = new SolidBrush(Color.FromArgb(142, 178, 220));
-        var body = new RectangleF(r.X + r.Width * 0.06f, r.Y + r.Height * 0.1f, r.Width * 0.88f, r.Height * 0.8f);
-        g.FillRectangle(bg, body);
-        g.DrawRectangle(border, body.X, body.Y, body.Width, body.Height);
-        g.FillRectangle(bar, body.X, body.Y, body.Width, body.Height * 0.26f);
-        g.FillRectangle(line, body.X + body.Width * 0.16f, body.Y + body.Height * 0.5f, body.Width * 0.66f, Math.Max(1f, body.Height * 0.11f));
-        g.FillRectangle(line, body.X + body.Width * 0.16f, body.Y + body.Height * 0.72f, body.Width * 0.45f, Math.Max(1f, body.Height * 0.11f));
+        var oldS = g.SmoothingMode;
+        g.SmoothingMode = SmoothingMode.None;
+        float x = r.X, y = r.Y, w = r.Width, h = r.Height;
+        float wx = x + w * 0.06f, wy = y + h * 0.14f, ww = w * 0.88f, wh = h * 0.72f;
+        using (var body = new SolidBrush(Color.FromArgb(248, 248, 248))) g.FillRectangle(body, wx, wy, ww, wh);
+        float th = h * 0.19f;
+        using (var bar = new SolidBrush(Color.FromArgb(154, 154, 154))) g.FillRectangle(bar, wx + 1, wy + 1, ww - 1, th);
+        // 标题栏右侧三个小按钮
+        float bw = ww * 0.055f, gap = ww * 0.025f, bx = wx + ww - 3 * bw - 3 * gap;
+        using (var b = new SolidBrush(Color.FromArgb(232, 232, 232)))
+            for (int i = 0; i < 3; i++) g.FillRectangle(b, bx + i * (bw + gap), wy + th * 0.32f, bw, th * 0.36f);
+        using (var frame = new Pen(Color.FromArgb(123, 123, 123), Math.Max(1f, T.Q(1.1f))))
+            g.DrawRectangle(frame, wx, wy, ww, wh);
+        // 中央蓝色方块
+        float blue = ww * 0.40f;
+        float bx0 = wx + (ww - blue) / 2f;
+        float by0 = wy + th + (wh - th - blue) / 2f - h * 0.03f;
+        using (var bb = new LinearGradientBrush(new RectangleF(bx0, by0, blue, blue),
+                   Color.FromArgb(24, 134, 210), Color.FromArgb(0, 102, 184), 90f))
+            g.FillRectangle(bb, bx0, by0, blue, blue);
+        // 左右灰色文本线
+        using (var line = new Pen(Color.FromArgb(148, 148, 148), Math.Max(1f, T.Q(1.0f))))
+        {
+            float lx = wx + ww * 0.07f, lw = ww * 0.17f;
+            for (int i = 0; i < 4; i++)
+            {
+                float ly = wy + th + (wh - th) * (0.16f + i * 0.21f);
+                g.DrawLine(line, lx, ly, lx + lw, ly);
+            }
+            float rx = wx + ww * 0.76f, rw = ww * 0.17f;
+            for (int i = 0; i < 3; i++)
+            {
+                float ly = wy + th + (wh - th) * (0.20f + i * 0.28f);
+                g.DrawLine(line, rx, ly, rx + rw, ly);
+            }
+        }
+        g.SmoothingMode = oldS;
+    }
+
+    private static GraphicsPath RoundRectF(RectangleF r, float radius)
+    {
+        var p = new GraphicsPath();
+        float d = Math.Max(0.5f, radius * 2f);
+        p.AddArc(r.X, r.Y, d, d, 180, 90);
+        p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+        p.CloseFigure();
+        return p;
+    }
+
+    // 真机“服务主机: ...”图标：浅蓝渐变方块 + 白色齿轮
+    private void DrawServiceHostIcon(Graphics g, Rectangle r)
+    {
+        var oldS = g.SmoothingMode;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        float x = r.X, y = r.Y, w = r.Width, h = r.Height;
+        var rr = new RectangleF(x + w * 0.02f, y + h * 0.02f, w * 0.96f, h * 0.96f);
+        using (var path = RoundRectF(rr, T.Q(1.1f)))
+        {
+            using var br = new LinearGradientBrush(rr, Color.FromArgb(188, 222, 247), Color.FromArgb(98, 160, 220), 55f);
+            g.FillPath(br, path);
+            using var pen = new Pen(Color.FromArgb(176, 202, 227), Math.Max(1f, T.Q(0.8f)));
+            g.DrawPath(pen, path);
+        }
+        g.SmoothingMode = oldS;
+        DrawGlyph(g, "\uE713", (r.X + w * 0.5f) / T.Scale, (r.Y + h * 0.5f) / T.Scale, 12.4f, Color.White);
+    }
+
+    // 真机“设置”图标：灰色齿轮 + 蓝色圆心
+    private void DrawSettingsIcon(Graphics g, Rectangle r)
+    {
+        float cxPx = r.X + r.Width * 0.5f, cyPx = r.Y + r.Height * 0.5f;
+        DrawGlyph(g, "\uE713", cxPx / T.Scale, cyPx / T.Scale, 14.8f, Color.FromArgb(102, 108, 116));
+        var oldS = g.SmoothingMode;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        float rw = r.Width * 0.21f;
+        using (var wb = new SolidBrush(Color.White)) g.FillEllipse(wb, cxPx - rw, cyPx - rw, rw * 2f, rw * 2f);
+        using (var bb = new SolidBrush(Color.FromArgb(0, 120, 212))) g.FillEllipse(bb, cxPx - rw * 0.70f, cyPx - rw * 0.70f, rw * 1.40f, rw * 1.40f);
+        g.SmoothingMode = oldS;
+    }
+
+    // Windows 安全中心盾牌图标：蓝色渐变盾 + 白色对勾
+    private static void DrawShieldIcon(Graphics g, Rectangle r)
+    {
+        var oldS = g.SmoothingMode;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        float x = r.X, y = r.Y, w = r.Width, h = r.Height;
+        using var path = new GraphicsPath();
+        path.AddLines(new[]
+        {
+            new PointF(x + w * 0.50f, y + h * 0.10f),
+            new PointF(x + w * 0.82f, y + h * 0.21f),
+            new PointF(x + w * 0.80f, y + h * 0.55f),
+            new PointF(x + w * 0.50f, y + h * 0.90f),
+            new PointF(x + w * 0.20f, y + h * 0.55f),
+            new PointF(x + w * 0.18f, y + h * 0.21f)
+        });
+        path.CloseFigure();
+        var b = new RectangleF(x, y, w, h);
+        using (var br = new LinearGradientBrush(b, Color.FromArgb(56, 150, 228), Color.FromArgb(0, 99, 177), 90f))
+            g.FillPath(br, path);
+        using (var pen = new Pen(Color.FromArgb(0, 82, 150), Math.Max(1f, T.Q(0.8f)))) g.DrawPath(pen, path);
+        using (var check = new Pen(Color.White, Math.Max(1.4f, T.Q(1.7f))) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+            g.DrawLines(check, new[]
+            {
+                new PointF(x + w * 0.33f, y + h * 0.50f),
+                new PointF(x + w * 0.45f, y + h * 0.62f),
+                new PointF(x + w * 0.69f, y + h * 0.36f)
+            });
+        g.SmoothingMode = oldS;
     }
 
     private void DrawFallbackIcon(Graphics g, ProcEntry e, Rectangle r)
@@ -986,6 +1105,18 @@ public sealed class ProcessPage : Control
                     "obs" => FirstFile(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"obs-studio\bin\64bit\obs64.exe")),
                     "premiere" => FirstFile(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"Adobe\Adobe Premiere Pro 2025\Adobe Premiere Pro.exe")),
                     "terminal" => FirstFile(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), @"System32\WindowsTerminal.exe")),
+                    "nvidia" => FirstFile(
+                        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"NVIDIA Corporation\NVIDIA App\CEF\NVIDIA App.exe"),
+                        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"NVIDIA Corporation\NVIDIA GeForce Experience\NVIDIA GeForce Experience.exe")),
+                    "amd" => FirstFile(
+                        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"amdfendrsr.exe"),
+                        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"AMD\CNext\CNext\RadeonSoftware.exe")),
+                    "wallpaper" => FirstFile(
+                        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), @"Steam\steamapps\common\wallpaper_engine\wallpaper32.exe"),
+                        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"Steam\steamapps\common\wallpaper_engine\wallpaper32.exe")),
+                    "everything" => FirstFile(
+                        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"Everything\Everything.exe"),
+                        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), @"Everything\Everything.exe")),
                     _ => null
                 };
                 if (!string.IsNullOrEmpty(path))
