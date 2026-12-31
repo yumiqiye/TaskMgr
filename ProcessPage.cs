@@ -5,6 +5,7 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
+using System.Runtime.InteropServices;
 
 namespace TaskMgr;
 
@@ -1489,6 +1490,21 @@ public sealed class BsodForm : Form
     private Font _fFace = null!, _fMsg = null!, _fProg = null!, _fSmall = null!;
     private const string StopUrl = "https://www.windows.com/stopcode";
 
+    private delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct KBDLLHOOKSTRUCT { public uint vkCode; public uint scanCode; public uint flags; public uint time; public IntPtr dwExtraInfo; }
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr SetWindowsHookEx(int idHook, LowLevelKeyboardProc lpfn, IntPtr hMod, uint dwThreadId);
+    [DllImport("user32.dll")]
+    private static extern bool UnhookWindowsHookEx(IntPtr hhk);
+    [DllImport("user32.dll")]
+    private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr GetModuleHandle(string? lpModuleName);
+    private const int WH_KEYBOARD_LL = 13;
+    private readonly LowLevelKeyboardProc _kbProc;
+    private IntPtr _kbHook = IntPtr.Zero;
+
     private static readonly Color Blue = Color.FromArgb(0, 120, 215);
 
     public BsodForm(Screen screen, string stopCode) : this(screen.Bounds, stopCode) { }
@@ -1508,6 +1524,7 @@ public sealed class BsodForm : Form
         DoubleBuffered = true;
         Text = "Windows";
         try { Cursor = Cursors.Default; } catch { }
+        _kbProc = KeyboardHookProc;
         _timer.Tick += (_, _) =>
         {
             if (!_escaped && IsHandleCreated && !TopMost) TopMost = true;
@@ -1536,7 +1553,55 @@ public sealed class BsodForm : Form
         Activate();
         Focus();
         try { Cursor.Hide(); _cursorHidden = true; } catch { }
+        InstallKeyboardHook();
         _timer.Start();
+    }
+
+    private void InstallKeyboardHook()
+    {
+        if (_kbHook != IntPtr.Zero) return;
+        try
+        {
+            _kbHook = SetWindowsHookEx(WH_KEYBOARD_LL, _kbProc, GetModuleHandle(null), 0);
+        }
+        catch { _kbHook = IntPtr.Zero; }
+    }
+
+    private void UninstallKeyboardHook()
+    {
+        if (_kbHook == IntPtr.Zero) return;
+        try { UnhookWindowsHookEx(_kbHook); } catch { }
+        _kbHook = IntPtr.Zero;
+    }
+
+    // 底层键盘钩子：在系统分发前吞掉全部按键，彻底拦截 Win+Tab / Alt+Tab / Win 键 / Ctrl+Esc 等系统快捷键
+    private IntPtr KeyboardHookProc(int nCode, IntPtr wParam, IntPtr lParam)
+    {
+        if (nCode >= 0 && !_escaped)
+        {
+            int msg = wParam.ToInt32();
+            var info = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
+            int vk = (int)info.vkCode;
+            bool down = msg == 0x0100 || msg == 0x0104; // WM_KEYDOWN / WM_SYSKEYDOWN
+            bool up = msg == 0x0101 || msg == 0x0105;   // WM_KEYUP / WM_SYSKEYUP
+            if (down)
+            {
+                if (vk == (int)Keys.F5) _f5Down = true;
+                else if (vk == (int)Keys.F6) _f6Down = true;
+                if (_f5Down && _f6Down)
+                {
+                    _escaped = true;
+                    try { BeginInvoke(new Action(Close)); } catch { Close(); }
+                }
+            }
+            else if (up)
+            {
+                if (vk == (int)Keys.F5) _f5Down = false;
+                else if (vk == (int)Keys.F6) _f6Down = false;
+            }
+            return (IntPtr)1; // 阻止事件继续传递
+        }
+        return CallNextHookEx(_kbHook, nCode, wParam, lParam);
     }
 
     protected override void OnDeactivate(EventArgs e)
@@ -1556,6 +1621,7 @@ public sealed class BsodForm : Form
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
+        UninstallKeyboardHook();
         if (_cursorHidden) { try { Cursor.Show(); } catch { } _cursorHidden = false; }
         base.OnFormClosed(e);
     }
@@ -1654,6 +1720,7 @@ public sealed class BsodForm : Form
     {
         if (disposing)
         {
+            UninstallKeyboardHook();
             _timer.Dispose();
             _fFace?.Dispose(); _fMsg?.Dispose(); _fProg?.Dispose(); _fSmall?.Dispose();
         }
