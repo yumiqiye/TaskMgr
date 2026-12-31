@@ -335,7 +335,7 @@ public class Profile
         Mem.CommittedGb = Nz(Mem.CommittedGb, AutoCalc.MemCommitted(this));
         Mem.CommitLimitGb = Nz(Mem.CommitLimitGb, AutoCalc.MemCommitLimit(this));
         Mem.CachedGb = Math.Clamp(Mem.CachedGb, 0, Mem.TotalGb);
-        Mem.CompressedGb = Math.Clamp(Mem.CompressedGb, 0, Math.Max(0, Mem.CachedGb));
+        Mem.CompressedGb = Math.Max(0, Mem.CompressedGb);
         Mem.CommittedGb = Math.Max(0, Mem.CommittedGb);
         Mem.CommitLimitGb = Math.Max(0, Mem.CommitLimitGb);
 
@@ -404,6 +404,11 @@ public class Profile
         MemUsedMin = Math.Clamp(MemUsedMin, 0, Mem.TotalGb); MemUsedMax = Math.Clamp(MemUsedMax, MemUsedMin, Mem.TotalGb);
         double memMid = (MemUsedMin + MemUsedMax) / 2;
         if (memMid > 0) Mem.UsedGb = Math.Round(memMid, 1);
+        // 压缩内存属于“使用中”的一部分；已提交不可能小于使用中，提交上限也不可能小于已提交
+        Mem.CompressedGb = Math.Clamp(Mem.CompressedGb, 0, Math.Max(0, Mem.UsedGb));
+        Mem.CommittedGb = Math.Max(Mem.CommittedGb, Mem.UsedGb);
+        if (Mem.CommitLimitGb < Mem.CommittedGb)
+            Mem.CommitLimitGb = Math.Round(Math.Max(Mem.CommittedGb * 1.12, Mem.TotalGb * 1.12), 1);
         if (PagedPoolMax < PagedPoolMin) (PagedPoolMin, PagedPoolMax) = (PagedPoolMax, PagedPoolMin);
         if (NonPagedPoolMax < NonPagedPoolMin) (NonPagedPoolMin, NonPagedPoolMax) = (NonPagedPoolMax, NonPagedPoolMin);
         PagedPoolMin = Math.Max(0, PagedPoolMin); PagedPoolMax = Math.Max(0, PagedPoolMax);
@@ -443,6 +448,8 @@ public class Profile
             if (n.RecvMax < n.RecvMin) (n.RecvMin, n.RecvMax) = (n.RecvMax, n.RecvMin);
             n.SendMin = Math.Max(0, n.SendMin!.Value); n.SendMax = Math.Max(0, n.SendMax!.Value);
             n.RecvMin = Math.Max(0, n.RecvMin!.Value); n.RecvMax = Math.Max(0, n.RecvMax!.Value);
+            n.MaxMbps = Nz(n.MaxMbps, 5); if (n.MaxMbps <= 0) n.MaxMbps = 5;
+            n.PeakMbps = Math.Clamp(Nz(n.PeakMbps, 0), 0, n.MaxMbps);
         }
         for (int i = 0; i < Extras.Count; i++)
         {
@@ -558,6 +565,7 @@ public static class AppSettings
         public double WindowScale { get; set; } = 0;
         public string LastDevice { get; set; } = "";
         public int LastCpuView { get; set; } = 0;
+        public long LastExitUtcTicks { get; set; } = 0;
     }
 
     private static bool _loaded;
@@ -590,6 +598,7 @@ public static class AppSettings
         if (_d.WindowScale < 0.5 || _d.WindowScale > 8) _d.WindowScale = 0;
         _d.LastDevice ??= "";
         if (_d.LastCpuView < 0 || _d.LastCpuView > 7) _d.LastCpuView = 0;
+        if (_d.LastExitUtcTicks < 0) _d.LastExitUtcTicks = 0;
     }
 
     public static string ThemeMode
@@ -626,6 +635,13 @@ public static class AppSettings
     {
         get { EnsureLoaded(); return _d.LastCpuView; }
         set { EnsureLoaded(); _d.LastCpuView = value < 0 || value > 7 ? 0 : value; }
+    }
+
+    // 上次正常退出时的 UTC 时间戳（仅用于续接正常运行时间，不参与配置导出）
+    public static long LastExitUtcTicks
+    {
+        get { EnsureLoaded(); return _d.LastExitUtcTicks; }
+        set { EnsureLoaded(); _d.LastExitUtcTicks = Math.Max(0, value); }
     }
 
     public static void Save()

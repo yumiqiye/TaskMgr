@@ -38,6 +38,8 @@ public class MainForm : Form
     private Point _lastTitleDownScreen;
     private bool _lastDark;
     private bool _editorOpen;
+    private long _uptimeBase;
+    private DateTime _uptimeSince;
 
     private const int MOD_ALT = 1, MOD_CONTROL = 2, MOD_SHIFT = 4, WM_HOTKEY = 0x0312;
     private const int WM_GETMINMAXINFO = 0x0024;
@@ -87,6 +89,8 @@ public class MainForm : Form
     {
         _p = p;
         _restoreUi = restoreUi;
+        _uptimeBase = _p.UptimeSeconds;
+        _uptimeSince = DateTime.UtcNow;
         Text = "任务管理器";
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.CenterScreen;
@@ -118,7 +122,7 @@ public class MainForm : Form
         Controls.Add(_chrome);
         _page.BringToFront();
 
-        _timer.Tick += (_, _) => { _p.UptimeSeconds++; _page.Tick(); };
+        _timer.Tick += (_, _) => { SyncUptime(); _page.Tick(); };
         _timer.Start();
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
     }
@@ -152,18 +156,46 @@ public class MainForm : Form
         catch { }
     }
 
+    // 开机时长按真实墙钟推进：计时器延迟/系统睡眠后不会落后
+    private void SyncUptime()
+    {
+        long elapsed = (long)Math.Max(0, (DateTime.UtcNow - _uptimeSince).TotalSeconds);
+        _p.UptimeSeconds = _uptimeBase + elapsed;
+    }
+
+    private void RebaseUptime()
+    {
+        _uptimeBase = _p.UptimeSeconds;
+        _uptimeSince = DateTime.UtcNow;
+    }
+
+    // 保存配置时同步记录时钟，保证异常退出后下次启动仍能和配置里的 uptime 对齐
+    private void PersistProfile()
+    {
+        SyncUptime();
+        ProfileStore.Save(_p);
+        if (_restoreUi)
+        {
+            AppSettings.LastExitUtcTicks = DateTime.UtcNow.Ticks;
+            AppSettings.Save();
+        }
+    }
+
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         if (_restoreUi)
         {
             try
             {
+                SyncUptime();
                 var b = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
                 string state = WindowState == FormWindowState.Maximized ? "max" : "normal";
                 AppSettings.WindowBounds = $"{state}|{b.X},{b.Y},{b.Width},{b.Height}";
                 AppSettings.WindowScale = T.Scale;
                 AppSettings.LastDevice = _page.CurrentDeviceKey;
                 AppSettings.LastCpuView = _page.CurrentCpuViewFlags;
+                AppSettings.LastExitUtcTicks = DateTime.UtcNow.Ticks;
+                ProfileStore.Save(_p);
                 AppSettings.Save();
             }
             catch { }
@@ -397,7 +429,7 @@ public class MainForm : Form
     {
         key = LoadScenarios.Normalize(key);
         _page.ApplyScenario(key);
-        ProfileStore.Save(_p);
+        PersistProfile();
     }
 
     // 把客户区精确锁定为 1360×795 DIP（125% = 1700×994 px）。
@@ -516,14 +548,20 @@ public class MainForm : Form
         if (_editorOpen) return;
         _editorOpen = true;
         float prevScale = T.Scale;
+        SyncUptime();
+        long upAtOpen = _p.UptimeSeconds;
+        var openAt = DateTime.UtcNow;
         try
         {
             using var dlg = new EditDialog(_p);
             dlg.ShowDialog(this);
+            long openElapsed = (long)Math.Max(0, (DateTime.UtcNow - openAt).TotalSeconds);
+            if (_p.UptimeSeconds == upAtOpen) _p.UptimeSeconds = upAtOpen + openElapsed;
+            RebaseUptime();
             if (dlg.Saved)
             {
                 _p.NormalizeRanges();
-                ProfileStore.Save(_p);
+                PersistProfile();
             }
             // 取消/关闭时 _p 已在 OnFormClosed 里还原；编辑期间可能因切主题触发了 Reload（主页面曾按临时数据重建），
             // 这里统一按最终 _p 重新 Reload，保证主页面设备列表与配置一致。

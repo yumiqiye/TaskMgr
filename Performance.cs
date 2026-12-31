@@ -19,6 +19,8 @@ public class Device
     public List<float> Series = new();
     public List<float> Series2 = new();   // 网络：发送（虚线）；磁盘：读取速度
     public List<float> Series3 = new();   // 磁盘：写入速度
+    public List<float> Series4 = new();   // GPU：专用显存占用比例（相对总显存）
+    public List<float> Series5 = new();   // GPU：共享显存占用比例（相对共享总量）
     public Color Line = T.LineCol;
     public Color Fill = T.Fill;
 }
@@ -510,7 +512,12 @@ public class PerfPage : Control
         return (a + b) / 2;
     }
 
-private float[] MakeHistory(double a, double b, double lo, double hi, double agility)
+    private static void SetLast(List<float> series, float value)
+    {
+        if (series.Count > 0) series[^1] = (float)Clamp(value, 0, 1);
+    }
+
+    private float[] MakeHistory(double a, double b, double lo, double hi, double agility)
     {
         var h = new Drift();
         var arr = new float[60];
@@ -679,19 +686,59 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
         {
             if (d.Kind == "net")
             {
-                var (rv, sv) = NetHistory(NetAt(d));
+                var nn = NetAt(d);
+                var (rv, sv) = NetHistory(nn);
                 d.Series = rv; d.Series2 = sv;
+                int ni = Math.Clamp(d.Ref, 0, NetSend.Length - 1);
+                if (nn.Active && nn.MaxMbps > 0)
+                {
+                    double scale = Math.Max(0.1, nn.MaxMbps);
+                    SetLast(d.Series, (float)Clamp(NetRecv[ni] / 1000.0 / scale, 0, 1));
+                    SetLast(d.Series2, (float)Clamp(NetSend[ni] / 1000.0 / scale, 0, 1));
+                }
+                else { SetLast(d.Series, 0); SetLast(d.Series2, 0); }
             }
             else if (d.Kind == "disk")
             {
-                // 活动时间 + 读取/写入速度（同一量程归一化，按该磁盘自己的范围）
+                // 活动时间 + 读取/写入速度（同一量程归一化，按该磁盘自己的范围），末点对齐当前显示值
                 var dk = DiskAt(d);
                 double scale = DiskScaleKbps(dk);
+                int di = Math.Clamp(d.Ref, 0, DiskLoad.Length - 1);
                 d.Series = new List<float>(MakeHistory(dk.LoadLo / 100.0, dk.LoadHi / 100.0, 0, 1, 1.3));
                 d.Series2 = new List<float>(MakeHistory(dk.ReadLo / scale, dk.ReadHi / scale, 0, 1, 1.25));
                 d.Series3 = new List<float>(MakeHistory(dk.WriteLo / scale, dk.WriteHi / scale, 0, 1, 1.25));
+                SetLast(d.Series, (float)(DiskLoad[di] / 100.0));
+                SetLast(d.Series2, (float)Clamp(DiskRead[di] / scale, 0, 1));
+                SetLast(d.Series3, (float)Clamp(DiskWrite[di] / scale, 0, 1));
             }
-            else d.Series = HistoryFor(d);
+            else if (d.Kind == "gpu")
+            {
+                var gpu = GpuAt(d);
+                int gi = Math.Clamp(d.Ref, 0, GpuDed.Length - 1);
+                double memTot = Math.Max(0.1, gpu.MemGb), shTot = Math.Max(0.1, gpu.SharedGb);
+                d.Series = HistoryFor(d);
+                d.Series4 = new List<float>(MakeHistory(gpu.DedLo / memTot, gpu.DedHi / memTot, 0, 1, 0.35));
+                d.Series5 = new List<float>(MakeHistory(gpu.SharedLo / shTot, gpu.SharedHi / shTot, 0, 1, 0.30));
+                SetLast(d.Series, (float)(GpuLoad[gi] / 100.0));
+                SetLast(d.Series4, (float)Clamp(GpuDed[gi] / memTot, 0, 1));
+                SetLast(d.Series5, (float)Clamp(GpuShared[gi] / shTot, 0, 1));
+            }
+            else
+            {
+                d.Series = HistoryFor(d);
+                if (d.Kind == "cpu")
+                {
+                    int ci = Math.Clamp(d.Ref, 0, CpuLoad.Length - 1);
+                    SetLast(d.Series, (float)(CpuLoad[ci] / 100.0));
+                }
+                else if (d.Kind == "mem")
+                    SetLast(d.Series, (float)Clamp(P.Mem.TotalGb > 0 ? MemUsed / P.Mem.TotalGb : 0, 0, 1));
+                else if (d.Kind == "extra")
+                {
+                    int ei = Math.Clamp(d.Ref, 0, ExtraLoad.Length - 1);
+                    SetLast(d.Series, (float)(ExtraLoad[ei] / 100.0));
+                }
+            }
             d.Sub1 = SubLine(d);
             d.Sub2 = SubLine2(d);
         }
@@ -868,6 +915,16 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
             float v = (float)Clamp(BaseValue(d), 0, 1);
             d.Series.Add(v);
             if (d.Series.Count > 60) d.Series.RemoveAt(0);
+            if (d.Kind == "gpu")
+            {
+                var gpu = GpuAt(d);
+                int gi = Math.Clamp(d.Ref, 0, GpuDed.Length - 1);
+                double memTot = Math.Max(0.1, gpu.MemGb), shTot = Math.Max(0.1, gpu.SharedGb);
+                d.Series4.Add((float)Clamp(GpuDed[gi] / memTot, 0, 1));
+                if (d.Series4.Count > 60) d.Series4.RemoveAt(0);
+                d.Series5.Add((float)Clamp(GpuShared[gi] / shTot, 0, 1));
+                if (d.Series5.Count > 60) d.Series5.RemoveAt(0);
+            }
             d.Sub1 = SubLine(d);
             d.Sub2 = SubLine2(d);
         }
@@ -1119,7 +1176,7 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
 
     private void DrawChart(Graphics g, Device d, Rectangle r)
     {
-        g.FillRectangle(new SolidBrush(T.Card), r);
+        using (var bg = new SolidBrush(T.Card)) g.FillRectangle(bg, r);
         using (var pen = new Pen(T.Grid, 1))
         {
             for (int i = 1; i < 19; i++)
@@ -1197,7 +1254,7 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
 
     private void DrawCellFrame(Graphics g, Rectangle r, bool grid = true)
     {
-        g.FillRectangle(new SolidBrush(T.Card), r);
+        using (var bg = new SolidBrush(T.Card)) g.FillRectangle(bg, r);
         if (!grid) return;
         using (var pen = new Pen(T.Grid, 1))
         {
@@ -1445,7 +1502,7 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
         GetMemView(out double baseUsed, out double cachedBase, out double compressedBase, out double committedBase, out double commitLimitBase);
         baseUsed = Math.Max(0.1, baseUsed);
         double factor = MemUsed / baseUsed;
-        double compressed = Math.Max(0, compressedBase * factor);
+        double compressed = Math.Min(MemUsed, Math.Max(0, compressedBase * factor));
         double avail = Math.Max(0, P.Mem.TotalGb - MemUsed - 0.1);
         double cached = Math.Max(0, cachedBase * factor);
         double commit = committedBase * factor;
@@ -1629,7 +1686,7 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
 
     private void DrawDiskRateChart(Graphics g, Device d, Rectangle r, double peakFrac, double peakKbps)
     {
-        g.FillRectangle(new SolidBrush(T.Card), r);
+        using (var bg = new SolidBrush(T.Card)) g.FillRectangle(bg, r);
         using (var pen = new Pen(T.Grid, 1))
         {
             for (int i = 1; i < 19; i++)
@@ -1777,7 +1834,7 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
     // 网络吞吐量图：接收实线+粉色填充，发送虚线；右侧为窗口峰值线标注
     private void DrawNetChart(Graphics g, Device d, Rectangle r, NetSpec n)
     {
-        g.FillRectangle(new SolidBrush(T.Card), r);
+        using (var bg = new SolidBrush(T.Card)) g.FillRectangle(bg, r);
         using (var pen = new Pen(T.Grid, 1))
         {
             for (int i = 1; i < 19; i++)
@@ -1858,16 +1915,25 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
         DrawText(g, "专用 GPU 内存", _fCapL, _fCapC, T.Sub, left, T.P(345));
         DrawRightText(g, $"{gpu.MemGb:0.0} GB", _fCapL, _fCapC, T.Sub, right, T.P(345));
         var dedRect = new Rectangle(left, T.P(360f), right - left, T.P(66.4f));
-        var dedSeries = new List<float>();
-        foreach (var v in d.Series) dedSeries.Add((float)Clamp(v / 0.05 * (dedUsed / memTot), 0, 1));
-        for (int i = 0; i < dedSeries.Count; i++) dedSeries[i] = (float)Clamp(dedUsed / memTot + (i % 7 == 0 ? 0.004 : 0) - 0.002, 0, 1);
+        var dedSeries = d.Series4;
+        if (dedSeries.Count < 2)
+        {
+            dedSeries = new List<float>(60);
+            float r = (float)Clamp(dedUsed / memTot, 0, 1);
+            for (int i = 0; i < 60; i++) dedSeries.Add(r);
+        }
         DrawMemGpuChart(g, dedRect, dedSeries, d);
 
         DrawText(g, "共享 GPU 内存", _fCapL, _fCapC, T.Sub, left, T.P(434.5f));
         DrawRightText(g, $"{gpu.SharedGb:0.0} GB", _fCapL, _fCapC, T.Sub, right, T.P(434.5f));
         var shRect = new Rectangle(left, T.P(450.4f), right - left, T.P(66.4f));
-        var shSeries = new List<float>();
-        for (int i = 0; i < 60; i++) shSeries.Add((float)Clamp(sharedUsed / sharedTot + (i % 5 == 0 ? 0.003 : 0), 0, 1));
+        var shSeries = d.Series5;
+        if (shSeries.Count < 2)
+        {
+            shSeries = new List<float>(60);
+            float r = (float)Clamp(sharedUsed / sharedTot, 0, 1);
+            for (int i = 0; i < 60; i++) shSeries.Add(r);
+        }
         DrawMemGpuChart(g, shRect, shSeries, d);
 
         // 信息三列：按当前数值实际宽度动态排布，保持大号字体不缩小；后面的列和右侧信息整体右移避开
@@ -2215,9 +2281,27 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
     }
 
     // ---------------- 图表右键菜单 / 复制 ----------------
-    private Rectangle ChartRect =>
-        new(T.P(DetailX), T.P(ChartTop) - DetailScrollPx(),
-            ChartRight - T.P(DetailX), T.P(ChartBottom) - T.P(ChartTop));
+    private Rectangle ChartRect
+    {
+        get
+        {
+            float bottom = ChartBottom;
+            if (Selected >= 0 && Selected < Devices.Count)
+            {
+                var d = Devices[Selected];
+                bottom = d.Kind switch
+                {
+                    "disk" => 550f,   // 活动时间 + 传输速率两个图表都可右键
+                    "gpu" => 518f,    // GPU 引擎图 + 显存图
+                    "net" => 551.2f,
+                    "mem" => 408.8f,
+                    _ => ChartBottom
+                };
+            }
+            return new(T.P(DetailX), T.P(ChartTop) - DetailScrollPx(),
+                ChartRight - T.P(DetailX), T.P(bottom) - T.P(ChartTop));
+        }
+    }
 
     protected override void OnMouseUp(MouseEventArgs e)
     {
@@ -2355,7 +2439,7 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
                     double factor = MemUsed / baseUsed;
                     double avail = Math.Max(0, P.Mem.TotalGb - MemUsed - 0.1);
                     double cached = Math.Max(0, cachedBase * factor);
-                    double compressed = Math.Max(0, compressedBase * factor);
+                    double compressed = Math.Min(MemUsed, Math.Max(0, compressedBase * factor));
                     double commit = committedBase * factor;
                     sb.AppendLine($"{P.Mem.TotalGb:0.0} GB {P.Mem.Type} {P.Mem.SpeedMhz} MT/秒");
                     sb.AppendLine($"使用中: {MemUsed:0.0} GB ({compressed:0.0} GB)");
@@ -2367,6 +2451,7 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
                     sb.AppendLine($"速度: {P.Mem.SpeedMhz} MT/秒");
                     sb.AppendLine($"已使用的插槽: {P.Mem.SlotsUsed}/{P.Mem.Slots}");
                     sb.AppendLine($"外形规格: {P.Mem.FormFactor}");
+                    sb.AppendLine($"为硬件保留的内存: {P.Mem.HardwareReserved}");
                     break;
                 }
             case "disk":
@@ -2383,21 +2468,41 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
                 sb.AppendLine($"类型: {dsk.Type}");
                 break;
             case "gpu":
-                sb.AppendLine(GpuAt(d).Name);
-                sb.AppendLine($"利用率: {GpuLoad[Math.Min(d.Ref, GpuLoad.Length - 1)]:0}%");
-                sb.AppendLine($"温度: {GpuTemp[Math.Min(d.Ref, GpuTemp.Length - 1)]} °C");
-                sb.AppendLine($"专用 GPU 内存: {GpuDed[Math.Min(d.Ref, GpuDed.Length - 1)]:0.0} GB");
-                sb.AppendLine($"共享 GPU 内存: {GpuShared[Math.Min(d.Ref, GpuShared.Length - 1)]:0.0} GB");
+                {
+                    var g = GpuAt(d);
+                    int gi = Math.Clamp(d.Ref, 0, GpuLoad.Length - 1);
+                    sb.AppendLine(g.Name);
+                    sb.AppendLine($"利用率: {GpuLoad[gi]:0}%");
+                    sb.AppendLine($"GPU 内存: {GpuDed[Math.Clamp(d.Ref, 0, GpuDed.Length - 1)] + GpuShared[Math.Clamp(d.Ref, 0, GpuShared.Length - 1)]:0.0}/{g.MemGb + g.SharedGb:0.0} GB");
+                    sb.AppendLine($"专用 GPU 内存: {GpuDed[Math.Clamp(d.Ref, 0, GpuDed.Length - 1)]:0.0} GB");
+                    sb.AppendLine($"共享 GPU 内存: {GpuShared[Math.Clamp(d.Ref, 0, GpuShared.Length - 1)]:0.0} GB");
+                    sb.AppendLine($"GPU 温度: {GpuTemp[Math.Clamp(d.Ref, 0, GpuTemp.Length - 1)]} °C");
+                    sb.AppendLine($"驱动程序版本: {g.Driver}");
+                    sb.AppendLine($"驱动程序日期: {g.DriverDate}");
+                    sb.AppendLine($"DirectX 版本: {g.DxVersion}");
+                    sb.AppendLine($"物理位置: {g.Location}");
+                    sb.AppendLine($"硬件保留的内存: {g.HardwareReserved}");
+                }
                 break;
             case "extra":
-                sb.AppendLine($"{d.Title}  {ExtraAt(d).Name}");
-                sb.AppendLine($"利用率: {ExtraLoad[Math.Min(d.Ref, ExtraLoad.Length - 1)]:0}%");
+                {
+                    var ex = ExtraAt(d);
+                    sb.AppendLine($"{d.Title}  {ex.Name}");
+                    sb.AppendLine($"利用率: {ExtraLoad[Math.Clamp(d.Ref, 0, ExtraLoad.Length - 1)]:0}%");
+                    sb.AppendLine($"算力: {ex.Tops}");
+                    sb.AppendLine($"驱动程序版本: {ex.Driver}");
+                    sb.AppendLine($"显存: {ex.Memory}");
+                }
                 break;
             case "net":
                 {
                     var nn = NetAt(d); int ni = Math.Clamp(d.Ref, 0, NetSend.Length - 1);
+                    sb.AppendLine($"适配器名称: {nn.ShortName}");
+                    sb.AppendLine($"连接类型: {nn.ConnType}");
                     sb.AppendLine($"发送: {(nn.Active ? NetSend[ni] : 0):0.0} K");
                     sb.AppendLine($"接收: {(nn.Active ? NetRecv[ni] : 0):0.0} K");
+                    sb.AppendLine($"IPv4 地址: {(nn.Active ? nn.IPv4 : "")}");
+                    sb.AppendLine($"IPv6 地址: {(nn.Active ? nn.IPv6 : "")}");
                 }
                 break;
             default:

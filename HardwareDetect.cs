@@ -4,6 +4,7 @@
 
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 
@@ -18,14 +19,17 @@ $ErrorActionPreference='SilentlyContinue'
 $r=@{}
 $c=Get-CimInstance Win32_Processor | Select-Object -First 1
 $r.cpu=@{name=[string]$c.Name; cores=[int]$c.NumberOfCores; threads=[int]$c.NumberOfLogicalProcessors; maxMhz=[int]$c.MaxClockSpeed; l2=[double]$c.L2CacheSize; l3=[double]$c.L3CacheSize}
-$r.mem=@(Get-CimInstance Win32_PhysicalMemory | ForEach-Object { @{cap=[double]$_.Capacity; speed=[int]$_.ConfiguredClockSpeed; smbios=[int]$_.SMBIOSMemoryType; form=[int]$_.FormFactor} })
+$r.mem=@(Get-CimInstance Win32_PhysicalMemory | ForEach-Object { @{cap=[double]$_.Capacity; speed=[int]$_.ConfiguredClockSpeed; rated=[int]$_.Speed; smbios=[int]$_.SMBIOSMemoryType; form=[int]$_.FormFactor} })
 $ma=Get-CimInstance Win32_PhysicalMemoryArray | Select-Object -First 1
 $r.slots=[int]$ma.MemoryDevices
 $os=Get-CimInstance Win32_OperatingSystem
-$r.visibleKb=[double]$os.TotalVisibleMemorySize; $r.osName=[string]$os.Caption; $r.osVer=[string]$os.Version; $r.osBuild=[string]$os.BuildNumber; $r.device=[string]$os.CSName
+$r.visibleKb=[double]$os.TotalVisibleMemorySize; $r.freeKb=[double]$os.FreePhysicalMemory; $r.osName=[string]$os.Caption; $r.osVer=[string]$os.Version; $r.osBuild=[string]$os.BuildNumber; $r.device=[string]$os.CSName
+if($os.LastBootUpTime){ $r.uptime=[int64]((Get-Date)-$os.LastBootUpTime).TotalSeconds }
+$cv=Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+$r.osUbr=[int]$cv.UBR
 $cs=Get-CimInstance Win32_ComputerSystem
 $r.maker=[string]$cs.Manufacturer; $r.model=[string]$cs.Model
-$r.gpus=@(Get-CimInstance Win32_VideoController | Where-Object { $_.Name -notmatch 'Oray|Todesk|Parsec|Virtual Display|Remote' } | ForEach-Object { $d=''; if($_.DriverDate){ $d=([datetime]$_.DriverDate).ToString('yyyy/M/d') }; @{name=[string]$_.Name; driver=[string]$_.DriverVersion; date=$d; pnp=[string]$_.PNPDeviceID; status=[string]$_.Status} })
+$r.gpus=@(Get-CimInstance Win32_VideoController | Where-Object { $_.Name -notmatch 'Oray|Todesk|Parsec|Virtual Display|Remote' } | ForEach-Object { $d=''; if($_.DriverDate){ $d=([datetime]$_.DriverDate).ToString('yyyy/M/d') }; @{name=[string]$_.Name; driver=[string]$_.DriverVersion; date=$d; ram=[double]$_.AdapterRAM; pnp=[string]$_.PNPDeviceID; status=[string]$_.Status} })
 $r.gpuReg=@(Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}' | ForEach-Object { $p=Get-ItemProperty $_.PSPath; if($p.DriverDesc){ @{desc=[string]$p.DriverDesc; qw=[double]($p.'HardwareInformation.qwMemorySize')} } })
 $r.nics=@(Get-NetAdapter | ForEach-Object { @{name=[string]$_.Name; desc=[string]$_.InterfaceDescription; status=[string]$_.Status; speed=[string]$_.LinkSpeed; media=[string]$_.MediaType} })
 $r.ips=@(Get-NetIPAddress -AddressFamily IPv4,IPv6 | ForEach-Object { @{alias=[string]$_.InterfaceAlias; fam=[string]$_.AddressFamily; ip=[string]$_.IPAddress; prefix=[int]$_.PrefixLength} })
@@ -72,8 +76,56 @@ $r | ConvertTo-Json -Depth 6 -Compress
             Apply(p, doc.RootElement);
         }
         catch { }
+        ApplyPerfCounters(p);
         p.NormalizeRanges();
         return p;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PERF_INFO
+    {
+        public uint cb;
+        public UIntPtr CommitTotal, CommitLimit, CommitPeak, PhysicalTotal, PhysicalAvailable, SystemCache;
+        public UIntPtr KernelTotal, KernelPaged, KernelNonpaged, PageSize;
+        public uint HandleCount, ProcessCount, ThreadCount;
+    }
+
+    [DllImport("psapi.dll", SetLastError = true)]
+    private static extern bool GetPerformanceInfo(out PERF_INFO info, uint size);
+
+    // Windows 性能信息 API：进程/线程/句柄/提交量/缓冲池与任务管理器同源，首次启动直接对齐本机
+    private static void ApplyPerfCounters(Profile p)
+    {
+        try
+        {
+            if (!GetPerformanceInfo(out var pi, (uint)Marshal.SizeOf<PERF_INFO>())) return;
+            double page = Math.Max(1.0, pi.PageSize.ToUInt64());
+            double pagesPerGb = 1073741824.0 / page;
+            if (pi.ProcessCount > 0) p.Processes = pi.ProcessCount;
+            if (pi.ThreadCount > 0) p.Threads = pi.ThreadCount;
+            if (pi.HandleCount > 0) p.Handles = pi.HandleCount;
+            if (p.Mem == null) p.Mem = new MemSpec();
+            double commit = pi.CommitTotal.ToUInt64() / pagesPerGb;
+            double limit = pi.CommitLimit.ToUInt64() / pagesPerGb;
+            if (commit > 0 && limit >= commit)
+            {
+                p.Mem.CommittedGb = Math.Round(commit, 1);
+                p.Mem.CommitLimitGb = Math.Round(limit, 1);
+            }
+            double paged = pi.KernelPaged.ToUInt64() / pagesPerGb;
+            double nonpaged = pi.KernelNonpaged.ToUInt64() / pagesPerGb;
+            if (paged > 0)
+            {
+                p.PagedPoolMin = Math.Max(0, Math.Round(paged * 0.985, 2));
+                p.PagedPoolMax = Math.Max(p.PagedPoolMin + 0.02, Math.Round(paged * 1.015, 2));
+            }
+            if (nonpaged > 0)
+            {
+                p.NonPagedPoolMin = Math.Max(0, Math.Round(nonpaged * 0.985, 2));
+                p.NonPagedPoolMax = Math.Max(p.NonPagedPoolMin + 0.02, Math.Round(nonpaged * 1.015, 2));
+            }
+        }
+        catch { }
     }
 
     private static string S(JsonElement e, string name)
@@ -107,10 +159,14 @@ $r | ConvertTo-Json -Depth 6 -Compress
         string osName = S(root, "osName"), osVer = S(root, "osVer"), osBuild = S(root, "osBuild");
         if (osName.Length > 0) p.OsName = osName;
         if (osVer.Length > 0) p.OsVersion = osVer;
-        if (osBuild.Length > 0) p.OsBuild = osBuild + ".1000";
+        if (osBuild.Length > 0)
+        {
+            int ubr = I(root, "osUbr");
+            p.OsBuild = osBuild + "." + (ubr > 0 ? ubr : 1000);
+        }
 
         // 内存
-        double totalCap = 0, speed = 0, visibleKb = D(root, "visibleKb");
+        double totalCap = 0, speed = 0, ratedSpeed = 0, visibleKb = D(root, "visibleKb"), freeKb = D(root, "freeKb");
         int count = 0, smbios = 0, form = 0;
         if (root.TryGetProperty("mem", out var mem) && mem.ValueKind == JsonValueKind.Array)
         {
@@ -119,11 +175,13 @@ $r | ConvertTo-Json -Depth 6 -Compress
                 if (m.ValueKind != JsonValueKind.Object) continue;
                 totalCap += D(m, "cap");
                 speed = Math.Max(speed, D(m, "speed"));
+                ratedSpeed = Math.Max(ratedSpeed, D(m, "rated"));
                 if (smbios == 0) smbios = I(m, "smbios");
                 if (form == 0) form = I(m, "form");
                 if (D(m, "cap") > 0) count++;
             }
         }
+        if (speed <= 0) speed = ratedSpeed;
         if (totalCap > 0)
         {
             p.Mem.InstalledGb = Math.Round(totalCap / 1073741824.0, 1);
@@ -131,7 +189,11 @@ $r | ConvertTo-Json -Depth 6 -Compress
             int slots = I(root, "slots");
             p.Mem.Slots = Math.Max(slots, count);
             if (speed > 0) p.Mem.SpeedMhz = (int)Math.Round(speed);
-            p.Mem.Type = smbios switch { 34 => "DDR5", 26 => "DDR4", 24 => "DDR3", 21 => "DDR2", 20 => "DDR", _ => p.Mem.Type };
+            p.Mem.Type = smbios switch
+            {
+                34 => "DDR5", 26 => "DDR4", 24 => "DDR3", 21 => "DDR2", 20 => "DDR",
+                _ => speed >= 4400 ? "DDR5" : p.Mem.Type
+            };
             p.Mem.FormFactor = form switch { 12 => "SODIMM", 8 => "DIMM", _ => p.Mem.FormFactor };
         }
         if (visibleKb > 0)
@@ -140,12 +202,23 @@ $r | ConvertTo-Json -Depth 6 -Compress
             if (totalCap > 0)
             {
                 double reservedMb = (totalCap - visibleKb * 1024.0) / 1048576.0;
-                if (reservedMb >= 1) p.Mem.HardwareReserved = $"{Math.Round(reservedMb):0} MB";
+                p.Mem.HardwareReserved = $"{Math.Max(0, Math.Round(reservedMb)):0} MB";
             }
         }
-        p.Mem.UsedGb = Math.Round(p.Mem.TotalGb * 0.522, 1);
+        double memUsed = 0;
+        if (freeKb > 0 && visibleKb > freeKb)
+            memUsed = Math.Round((visibleKb - freeKb) / 1048576.0, 1);
+        if (memUsed <= 0) memUsed = Math.Round(p.Mem.TotalGb * 0.522, 1);
+        p.Mem.UsedGb = Math.Clamp(memUsed, 0.1, Math.Max(0.1, p.Mem.TotalGb - 0.1));
         p.MemUsedMin = Math.Round(Math.Max(0, p.Mem.UsedGb - 0.8), 1);
-        p.MemUsedMax = Math.Round(p.Mem.UsedGb + 0.8, 1);
+        p.MemUsedMax = Math.Round(Math.Min(p.Mem.TotalGb, p.Mem.UsedGb + 0.8), 1);
+        // 其余内存项先按本机容量估算，随后 ApplyPerfCounters 用真实提交量/缓冲池覆盖
+        p.Mem.CachedGb = Math.Round(Math.Max(0.1, p.Mem.TotalGb * 0.47), 1);
+        p.Mem.CompressedGb = Math.Round(Math.Max(0.1, p.Mem.UsedGb * 0.09), 1);
+        p.Mem.CommittedGb = Math.Round(Math.Max(p.Mem.UsedGb * 1.8, p.Mem.UsedGb + 0.5), 1);
+        p.Mem.CommitLimitGb = Math.Round(Math.Max(p.Mem.CommittedGb * 1.12, p.Mem.TotalGb * 1.12), 1);
+        long up = (long)Math.Round(D(root, "uptime"));
+        p.UptimeSeconds = up > 0 ? up : Environment.TickCount64 / 1000;
 
         // GPU：取状态正常且非虚拟显示器的独显
         if (root.TryGetProperty("gpus", out var gpus) && gpus.ValueKind == JsonValueKind.Array)
@@ -170,6 +243,12 @@ $r | ConvertTo-Json -Depth 6 -Compress
                 string name = S(g, "name");
                 double qw = 0;
                 foreach (var r in regs) if (string.Equals(r.desc, name, StringComparison.OrdinalIgnoreCase)) { qw = r.qw; break; }
+                if (qw <= 0)
+                {
+                    double ram = D(g, "ram");
+                    // AdapterRAM 在 32 位字段里超过 4GB 会被截断，仅在合理区间内作为兜底
+                    if (ram > 0 && ram < 4.2e9) qw = ram;
+                }
                 double memGb = p.Gpus[0].MemGb;
                 if (qw > 0)
                 {
@@ -219,20 +298,19 @@ $r | ConvertTo-Json -Depth 6 -Compress
                 }
                 else
                 {
+                    string v6 = "", v6Other = "";
                     foreach (var ip in ips)
                     {
                         if (!string.Equals(ip.alias, name, StringComparison.OrdinalIgnoreCase)) continue;
                         if (ip.fam == "IPv4" && spec.IPv4 == "" && !ip.ip.StartsWith("169.254")) spec.IPv4 = ip.ip;
                         if (ip.fam == "IPv6" && !ip.ip.StartsWith("fe80", StringComparison.OrdinalIgnoreCase))
                         {
-                            if (spec.IPv6 == "" || (ip.prefix == 64 && !spec.IPv6.Contains(":") && false)) spec.IPv6 = ip.ip;
-                            if (ip.prefix == 64) { spec.IPv6 = ip.ip; }
+                            // 优先选前缀长度为 64 的全局 IPv6，不选临时 /128 地址
+                            if (ip.prefix == 64) v6 = ip.ip;
+                            else if (v6Other == "") v6Other = ip.ip;
                         }
                     }
-                    // 优先选前缀长度为 64 的全局 IPv6（若之前选了临时 /128 地址则覆盖）
-                    foreach (var ip in ips)
-                        if (ip.fam == "IPv6" && ip.prefix == 64 && string.Equals(ip.alias, name, StringComparison.OrdinalIgnoreCase) && !ip.ip.StartsWith("fe80", StringComparison.OrdinalIgnoreCase))
-                            spec.IPv6 = ip.ip;
+                    spec.IPv6 = v6 != "" ? v6 : v6Other;
                     spec.Active = true;
                     spec.LinkSpeed = string.IsNullOrEmpty(linkSpeed) ? spec.LinkSpeed : linkSpeed;
                     spec.ShortName = string.IsNullOrEmpty(spec.AdapterName) ? "以太网" : spec.AdapterName;
