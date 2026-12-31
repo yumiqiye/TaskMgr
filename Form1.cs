@@ -680,9 +680,16 @@ public class MainForm : Form
         if (dark == _searchDark && Math.Abs(sc - _searchScale) < 0.001f) return;
         _searchDark = dark;
         _searchScale = sc;
-        var old = _searchBox.Font;
-        _searchBox.Font = T.Make(T.FamCjk, 12f);
-        old?.Dispose();
+        // 注意：Control.Font 的 setter 会按值比较字体；若新旧字体属性相同会跳过赋值，
+        // 此时不能直接 Dispose 旧字体，否则搜索框会继续持有已释放的 Font，创建句柄时抛 Font.ToHfont 异常
+        var want = T.Make(T.FamCjk, 12f);
+        if (!_searchBox.Font.Equals(want))
+        {
+            var old = _searchBox.Font;
+            _searchBox.Font = want;
+            old?.Dispose();
+        }
+        else want.Dispose();
         _searchBox.BackColor = dark ? Color.FromArgb(44, 44, 44) : Color.FromArgb(249, 251, 252);
         _searchBox.ForeColor = ProcTextColor;
     }
