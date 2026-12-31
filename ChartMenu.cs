@@ -98,7 +98,6 @@ internal sealed class ChartPopupMenu : Form
         }
         int h = y + _pad;
         ClientSize = new Size(w, h);
-        foreach (var r in _rects.ToArray()) { }
         for (int i = 0; i < _rects.Count; i++)
         {
             var r = _rects[i];

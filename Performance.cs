@@ -69,7 +69,7 @@ public class PerfPage : Control
     public enum CpuGraph { Overall, Logical }
     private sealed class CpuState
     {
-        public Drift DLoad = new(), DGhz = new(), DKernel = new();
+        public Drift DGhz = new(), DKernel = new();
         public double KernelRatio = 0.4, KernelLoad;
         public List<float> KernelSeries = new();
         public CpuGraph Mode = CpuGraph.Overall;

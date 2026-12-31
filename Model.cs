@@ -779,24 +779,6 @@ internal static class SchemeStore
         return true;
     }
 
-    public static bool ImportJson(string json, string? preferredName, out string? importedName)
-    {
-        importedName = null;
-        var p = ProfileStore.FromJson(json);
-        if (p == null) return false;
-        var list = Load();
-        string baseName = string.IsNullOrWhiteSpace(preferredName)
-            ? (string.IsNullOrWhiteSpace(p.DeviceName) ? "导入方案" : p.DeviceName.Trim())
-            : preferredName!.Trim();
-        string name = baseName;
-        int n = 2;
-        while (list.Any(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase))) name = $"{baseName} ({n++})";
-        list.Insert(0, new ConfigScheme { Name = name, SavedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm"), Profile = p });
-        SaveAll(list);
-        importedName = name;
-        return true;
-    }
-
     public static Profile Clone(Profile p)
     {
         var json = JsonSerializer.Serialize(p, Opt);

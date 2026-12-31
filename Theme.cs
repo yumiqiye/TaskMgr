@@ -20,35 +20,11 @@ public static class T
     public static int P(float dip) => (int)Math.Round(dip * Scale);
     public static float Q(float dip) => dip * Scale;
 
-    // 浅色（默认）
-    public static Color Bg = Color.FromArgb(255, 255, 255);
-    public static Color Card = Color.FromArgb(255, 255, 255);
-    public static Color Rail = Color.FromArgb(238, 244, 249);
-    public static Color RailLine = Color.FromArgb(224, 230, 234);
-    public static Color HeaderLine = Color.FromArgb(240, 240, 240);
-    public static Color Text = Color.FromArgb(27, 27, 27);
-    public static Color Sub = Color.FromArgb(95, 95, 95);
-    public static Color TileBorder = Color.FromArgb(45, 45, 45);
-    public static Color HeaderSep = Color.FromArgb(232, 232, 232);
-    public static Color TileSel = Color.FromArgb(246, 246, 246);
-    public static Color ThumbBorder = Color.FromArgb(117, 117, 117);
-    public static Color Grid = Color.FromArgb(235, 235, 235);
-    public static Color Fill = Color.FromArgb(195, 236, 250);
-    public static Color LineCol = Color.FromArgb(28, 128, 159);
-    public static Color Accent = Color.FromArgb(41, 113, 127);
-    public static Color Pill = Color.FromArgb(230, 235, 240);
-    public static Color FieldLine = Color.FromArgb(180, 180, 180);
-    public static Color Save = Color.FromArgb(0, 103, 192);
-    public static Color InputBg = Color.FromArgb(255, 255, 255);
-    public static Color HoverRow = Color.FromArgb(245, 247, 249);
-    public static Color WindowBorder = Color.FromArgb(210, 210, 210);
-    public static Color MenuBg = Color.FromArgb(255, 255, 255);
-    public static Color MenuBorder = Color.FromArgb(215, 215, 215);
-    public static Color MenuSep = Color.FromArgb(235, 235, 235);
-    public static Color MenuHover = Color.FromArgb(240, 240, 240);
-    public static Color MenuDisabled = Color.FromArgb(165, 165, 165);
-    public static Color MenuShortcut = Color.FromArgb(70, 70, 70);
-    public static Color ScrollThumb = Color.FromArgb(150, 150, 150);
+    // 浅色（默认），具体色值由 ApplyTheme 统一维护
+    public static Color Bg, Card, Rail, RailLine, HeaderLine, Text, Sub, TileBorder, HeaderSep, TileSel;
+    public static Color ThumbBorder, Grid, Fill, LineCol, Accent, Pill, FieldLine, Save, InputBg, HoverRow;
+    public static Color WindowBorder, MenuBg, MenuBorder, MenuSep, MenuHover, MenuDisabled, MenuShortcut, ScrollThumb;
+    static T() => ApplyTheme("light");
 
     // 逆向自 C:\Windows\System32\taskmgr.exe（10.0.29698）：
     // 1) 性能详情页不是 XAML，而是 DirectUI 原生视图（源码路径 base\diagnosis\pdui\atm\main\cpuview.cpp、
@@ -61,7 +37,6 @@ public static class T
     public const string FamCjk = "Microsoft YaHei UI";
     public const string FamLatin = "Segoe UI";
     public const string FamLatinSemi = "Segoe UI Semibold";
-    public const string FamDisplaySemi = "Segoe UI Variable Display Semib";
 
     public static bool SystemUsesDark()
     {
@@ -164,16 +139,6 @@ public static class T
             ScrollThumb = Color.FromArgb(108, 108, 108);
         }
         return oldDark != Dark;
-    }
-
-    // 跟随系统模式下，系统切换浅色/深色时重新读取并更新主题；返回是否发生变化
-    public static bool RefreshSystemTheme()
-    {
-        if (ThemeMode != "system") return false;
-        bool want = SystemUsesDark();
-        if (want == Dark) return false;
-        ApplyTheme("system");
-        return true;
     }
 
     // 深色模式下把浅色图表填充压暗、折线提亮，保持各设备原本色相

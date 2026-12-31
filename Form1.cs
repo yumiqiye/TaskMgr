@@ -16,8 +16,8 @@ public class MainForm : Form
     private readonly ChromeLayer _chrome;
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 1000 };
 
-    private Image? _icoApp, _icoMenu, _icoProc, _icoPerf, _icoHist, _icoStart, _icoUsers, _icoDetails, _icoServices, _icoSettings, _icoRun;
-    private Font _fTitle, _fRun, _fRail, _fHeader, _fGlyph, _fDots;
+    private Image? _icoApp;
+    private Font _fTitle = null!, _fRun = null!, _fHeader = null!;
     private string? _glyphFamily;
     private int _hover = -1;
     private int _hot = -1;
@@ -498,16 +498,10 @@ public class MainForm : Form
     {
         _fTitle?.Dispose();
         _fRun?.Dispose();
-        _fRail?.Dispose();
         _fHeader?.Dispose();
-        _fGlyph?.Dispose();
-        _fDots?.Dispose();
         _fTitle = T.Make(T.FamCjk, 12);
         _fRun = T.Make(T.FamCjk, 12);
-        _fRail = T.Make(T.FamCjk, 12);
         _fHeader = T.Make(T.FamCjk, 14);
-        _fGlyph = T.Make(T.FamCjk, 10, FontStyle.Bold);
-        _fDots = T.Make(T.FamCjk, 14, FontStyle.Bold);
     }
 
     protected override void OnDpiChanged(DpiChangedEventArgs e)
@@ -635,7 +629,6 @@ public class MainForm : Form
         DrawCaption(g, 1, _max ? "\uE923" : "\uE922");
         DrawCaption(g, 2, "\uE8BB");
 
-        // 导航图标
         // 导航图标（Segoe Fluent Icons 16 DIP，与真机 XAML 同字形、同字号）
         var icons = new[] { GMenu, GProc, GPerf, GHist, GStart, GUsers, GDetails, GServices };
         for (int i = 0; i < icons.Length; i++)
@@ -760,13 +753,6 @@ public class MainForm : Form
         if (img == null) return;
         var r = new Rectangle(T.P(dipX), T.P(dipY), T.P(dipSize), T.P(dipSize));
         g.DrawImage(img, r);
-    }
-
-    private void DrawIconAbs(Graphics g, Image? img, int x, int y, float sizeDip)
-    {
-        if (img == null) return;
-        int s = T.P(sizeDip);
-        g.DrawImage(img, new Rectangle(x, y, s, s));
     }
 
     private static void DrawText(Graphics g, string text, Font f, Color c, int x, int y)
