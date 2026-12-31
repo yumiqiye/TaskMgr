@@ -1091,16 +1091,7 @@ public sealed class ProcessPage : Control
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
-        if (e.Button == MouseButtons.Right)
-        {
-            var rr = RowAt(e.Location);
-            if (rr?.Entry != null)
-            {
-                SelectEntry(rr.Entry, false);
-                ShowContextMenu(rr.Entry, PointToScreen(e.Location));
-            }
-            return;
-        }
+        if (e.Button == MouseButtons.Right) return; // 右键菜单在松开时弹出，避免被紧随其后的 Up 消息立刻关掉
         if (e.Button != MouseButtons.Left) return;
         int edge = EdgeAt(e);
         if (edge != 0) { Host!.BeginManualResize(edge); return; }
@@ -1169,6 +1160,16 @@ public sealed class ProcessPage : Control
     protected override void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);
+        if (e.Button == MouseButtons.Right)
+        {
+            var rr = RowAt(e.Location);
+            if (rr?.Entry != null && !_dragThumb)
+            {
+                SelectEntry(rr.Entry, false);
+                ShowContextMenu(rr.Entry, PointToScreen(e.Location));
+            }
+            return;
+        }
         if (_dragThumb && e.Button == MouseButtons.Left)
         {
             _dragThumb = false;
@@ -1343,7 +1344,7 @@ public sealed class ProcessPage : Control
     }
 }
 
-// 假蓝屏：全屏经典蓝色停止屏幕，进度缓慢走到 100%，按 ESC 退出（不真的关机/重启）
+// 假停止屏幕：Windows 11 24H2+ 真机为极简黑屏（无 :( / 二维码 / 蓝底），居中提示 + 进度 + 底部停止代码；ESC 退出
 public sealed class BsodForm : Form
 {
     internal static int OpenCount;
@@ -1352,10 +1353,8 @@ public sealed class BsodForm : Form
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 120 };
     private float _progress;
     private bool _escaped;
-    private Font _fFace = null!, _fMsg = null!, _fProg = null!, _fSmall = null!;
-    private const string StopUrl = "https://www.windows.com/stopcode";
-
-    private static readonly Color Blue = Color.FromArgb(0, 120, 215);
+    private bool _cursorHidden;
+    private Font _fMain = null!, _fMainLatin = null!, _fSmall = null!;
 
     public BsodForm(Screen screen, string stopCode) : this(screen.Bounds, stopCode) { }
 
@@ -1370,14 +1369,15 @@ public sealed class BsodForm : Form
         TopMost = true;
         KeyPreview = true;
         AutoScaleMode = AutoScaleMode.None;
-        BackColor = Blue;
+        BackColor = Color.Black;
         DoubleBuffered = true;
         Text = "Windows";
         try { Cursor = Cursors.Default; } catch { }
         _timer.Tick += (_, _) =>
         {
             if (_progress >= 100f) { _timer.Stop(); return; }
-            _progress = Math.Min(100f, _progress + 0.85f);
+            // 24H2 新版停止屏幕优化了转储速度，进度通常 2~3 秒走完
+            _progress = Math.Min(100f, _progress + 5f);
             Invalidate();
         };
     }
@@ -1398,16 +1398,26 @@ public sealed class BsodForm : Form
         UpdateFonts();
         Activate();
         Focus();
+        try { Cursor.Hide(); _cursorHidden = true; } catch { }
         _timer.Start();
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        if (_cursorHidden) { try { Cursor.Show(); } catch { } _cursorHidden = false; }
+        base.OnFormClosed(e);
     }
 
     private void UpdateFonts()
     {
-        float s = Math.Max(0.55f, Math.Min(Height / 1080f, Width / 1920f * 1.05f));
-        _fFace = MakePx("Segoe UI Light", 96f * s, FontStyle.Regular);
-        _fMsg = MakePx("Microsoft YaHei UI", 25f * s, FontStyle.Regular);
-        _fProg = MakePx("Microsoft YaHei UI", 24f * s, FontStyle.Regular);
-        _fSmall = MakePx("Microsoft YaHei UI", 12.5f * s, FontStyle.Regular);
+        // 参照 24H2 官方截图比例（960×540）：主提示/进度约 2.52% 画面高，底部停止代码约 1.45% 画面高
+        float h = Math.Max(200, Height);
+        float mainPx = h * 0.0252f;
+        float smallPx = h * 0.0145f;
+        _fMain?.Dispose(); _fMainLatin?.Dispose(); _fSmall?.Dispose();
+        _fMain = MakePx(T.FamCjk, mainPx, FontStyle.Regular);
+        _fMainLatin = MakePx(T.FamLatin, mainPx, FontStyle.Regular);
+        _fSmall = MakePx(T.FamLatin, smallPx, FontStyle.Regular);
     }
 
     private static Font MakePx(string family, float px, FontStyle style)
@@ -1443,93 +1453,75 @@ public sealed class BsodForm : Form
         if (disposing)
         {
             _timer.Dispose();
-            _fFace?.Dispose(); _fMsg?.Dispose(); _fProg?.Dispose(); _fSmall?.Dispose();
+            _fMain?.Dispose(); _fMainLatin?.Dispose(); _fSmall?.Dispose();
         }
         base.Dispose(disposing);
+    }
+
+    private string StopCodeLine()
+    {
+        if (_stopCode.Contains("0x", StringComparison.OrdinalIgnoreCase) || _stopCode.Contains('('))
+            return $"Stop code: {_stopCode}";
+        string? hex = _stopCode switch
+        {
+            "CRITICAL_PROCESS_DIED" => "0xEF",
+            "MEMORY_MANAGEMENT" => "0x1A",
+            "SYSTEM_SERVICE_EXCEPTION" => "0x3B",
+            "PAGE_FAULT_IN_NONPAGED_AREA" => "0x50",
+            "SYSTEM_THREAD_EXCEPTION_NOT_HANDLED" => "0x7E",
+            "CLOCK_WATCHDOG_TIMEOUT" => "0x101",
+            _ => null
+        };
+        return hex is null ? $"Stop code: {_stopCode}" : $"Stop code: {_stopCode} ({hex})";
     }
 
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        g.Clear(Blue);
+        g.Clear(Color.Black);
         g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        float s = Math.Max(0.55f, Math.Min(Height / 1080f, Width / 1920f * 1.05f));
-        float left = Width * 0.10f;
+        if (_fMain is null) UpdateFonts();
+        var fMain = _fMain!; var fLatin = _fMainLatin!; var fSmall = _fSmall!;
 
-        // :(
-        using (var wb = new SolidBrush(Color.White))
-            g.DrawString(":(", _fFace, wb, left, Height * 0.065f);
+        using var white = new SolidBrush(Color.White);
+        using var typo = (StringFormat)StringFormat.GenericTypographic.Clone();
+        typo.FormatFlags |= StringFormatFlags.NoWrap;
 
-        // 主提示
-        string msg = "你的设备遇到问题，需要重启。我们只假装收集某些错误信息，然后为你重新蓝屏。";
-        using (var wb = new SolidBrush(Color.White))
-        {
-            var mr = new RectangleF(left, Height * 0.235f, Width * 0.44f, Height * 0.16f);
-            g.DrawString(msg, _fMsg, wb, mr);
-        }
+        // 主提示：24H2 极简黑屏水平居中，中心约在画面高度 46.6%
+        string msg = "设备遇到问题，需要重启。";
+        DrawCentered(g, msg, fMain, white, Height * 0.466f, typo);
 
-        // 进度
-        string prog = $"{(int)_progress}% 完成";
-        using (var wb = new SolidBrush(Color.White))
-            g.DrawString(prog, _fProg, wb, left, Height * 0.365f);
+        // 进度：数字/西文用 Segoe UI，中文用 Microsoft YaHei UI，整体水平居中（中心约 53.5%）
+        string num = $"{(int)_progress}%";
+        float gap = Height * 0.0252f * 0.28f;
+        float total = Measure(g, num, fLatin, typo) + gap + Measure(g, "完成", fMain, typo);
+        float x = (Width - total) / 2f;
+        float cy = Height * 0.535f;
+        x = DrawRun(g, num, fLatin, white, x, cy, typo) + gap;
+        DrawRun(g, "完成", fMain, white, x, cy, typo);
 
-        // 二维码 + 小字说明
-        float qrSize = Height * 0.095f;
-        float qx = left, qy = Height * 0.425f;
-        DrawQr(g, qx, qy, qrSize);
-        float tx = qx + qrSize + 24f * s;
-        float ty = qy + 2f * s;
-        float lineH = 12.5f * s * 1.55f;
-        using (var wb = new SolidBrush(Color.White))
-        {
-            string[] lines =
-            {
-                "有关此问题的详细信息和可能的解决方法，请访问",
-                StopUrl,
-                "",
-                "如果致电支持人员，请向他们提供以下信息：",
-                $"停止代码: {_stopCode}"
-            };
-            for (int i = 0; i < lines.Length; i++)
-                g.DrawString(lines[i], _fSmall, wb, tx, ty + i * lineH);
-        }
+        // 底部停止代码：单行居中，中心约在画面高度 92.5%
+        string code = StopCodeLine();
+        DrawCentered(g, code, fSmall, white, Height * 0.925f, typo);
     }
 
-    private static void DrawQr(Graphics g, float x, float y, float size)
+    private static float Measure(Graphics g, string text, Font font, StringFormat sf) =>
+        g.MeasureString(text, font, PointF.Empty, sf).Width;
+
+    private static float DrawRun(Graphics g, string text, Font font, Brush brush, float x, float cy, StringFormat sf)
     {
-        using (var bg = new SolidBrush(Color.White)) g.FillRectangle(bg, x, y, size, size);
-        int n = 25;
-        float quiet = size * 0.08f;
-        float cell = (size - quiet * 2) / n;
-        bool[,] m = new bool[n, n];
-        uint seed = 0x9E3779B9u;
-        for (int r = 0; r < n; r++)
-            for (int c = 0; c < n; c++)
-            {
-                seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5;
-                m[r, c] = (seed & 1) == 1;
-            }
-        void Finder(int ox, int oy)
-        {
-            for (int r = -1; r <= 7; r++)
-                for (int c = -1; c <= 7; c++)
-                {
-                    int rr = oy + r, cc = ox + c;
-                    if (rr < 0 || cc < 0 || rr >= n || cc >= n) continue;
-                    bool outer = r >= 0 && r <= 6 && c >= 0 && c <= 6 && (r == 0 || r == 6 || c == 0 || c == 6);
-                    bool inner = r >= 2 && r <= 4 && c >= 2 && c <= 4;
-                    m[rr, cc] = outer || inner;
-                }
-        }
-        Finder(0, 0); Finder(n - 7, 0); Finder(0, n - 7);
-        for (int i = 8; i < n - 8; i++) { m[6, i] = i % 2 == 0; m[i, 6] = i % 2 == 0; }
-        using (var b = new SolidBrush(Blue))
-        {
-            for (int r = 0; r < n; r++)
-                for (int c = 0; c < n; c++)
-                    if (m[r, c]) g.FillRectangle(b, x + quiet + c * cell, y + quiet + r * cell, cell + 0.5f, cell + 0.5f);
-        }
+        var sz = g.MeasureString(text, font, PointF.Empty, sf);
+        float w = sz.Width;
+        if (text.Length > 0)
+            g.DrawString(text, font, brush, x, cy - sz.Height / 2f, sf);
+        return x + w;
+    }
+
+    private void DrawCentered(Graphics g, string text, Font font, Brush brush, float cy, StringFormat sf)
+    {
+        var sz = g.MeasureString(text, font, PointF.Empty, sf);
+        g.DrawString(text, font, brush, (Width - sz.Width) / 2f, cy - sz.Height / 2f, sf);
     }
 }
 

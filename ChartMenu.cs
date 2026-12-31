@@ -368,7 +368,8 @@ internal sealed class ChartPopupMenu : Form
         public bool PreFilterMessage(ref Message m)
         {
             int msg = m.Msg;
-            if (msg == 0x0201 || msg == 0x0204 || msg == 0x0203 || msg == 0x0205 || msg == 0x020A || msg == 0x020B)
+            // 只在鼠标按下/滚轮时按“菜单外点击”关闭；鼠标松开不能关，否则触发菜单的那次松开会把刚弹出的菜单立刻关掉
+            if (msg == 0x0201 || msg == 0x0204 || msg == 0x0207 || msg == 0x020A || msg == 0x020B)
             {
                 if (Open.Count == 0) return false;
                 foreach (var pm in Open)
