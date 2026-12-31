@@ -29,7 +29,12 @@ public class PerfPage : Control
     public Profile P;
     public List<Device> Devices = new();
     public int Selected = 0;
-    private float _scroll = 0;   // DIP
+    private float _scroll = 0;   // 左侧设备列表滚动（DIP）
+    private float _detailScroll = 0; // 右侧详情页纵向滚动（DIP）
+    private bool _dragDetailScroll;
+    private float _dragDetailOffset;
+    private const float DetailContentHDip = 696f;
+    private float _detailContentHDip = DetailContentHDip;
 
     // 布局（DIP，相对本控件；本控件从窗口 (48, 99) DIP 开始）
     public const int ListX = 4;
@@ -39,6 +44,8 @@ public class PerfPage : Control
     private const int ChartTop = 73;
     private const float ChartBottom = 487.4f;
     private int ChartRight => Width - T.P(24) > 0 ? Width - T.P(24) : 1334;
+    // 窗口收窄时右侧详情宽度不足，硬件信息行改为在下方重新排布，避免文字重叠或被裁切
+    private bool IsNarrowDetail => Width - T.P(24) - T.P(DetailX) < T.P(620f);
 
     // 实时模拟值（每颗 CPU / 每张网卡独立）
     public double[] CpuLoad = Array.Empty<double>(), CpuGhz = Array.Empty<double>();
@@ -294,6 +301,7 @@ public class PerfPage : Control
     public void Select(int i)
     {
         Selected = Math.Max(0, Math.Min(i, Math.Max(0, Devices.Count - 1)));
+        _detailScroll = 0;
         EnsureVisible(Selected);
         Invalidate();
         ViewStateChanged?.Invoke();
@@ -308,6 +316,8 @@ public class PerfPage : Control
         int idx = FindDeviceIndex(key);
         if (idx >= 0) Selected = idx;
         Selected = Math.Max(0, Math.Min(Selected, Math.Max(0, Devices.Count - 1)));
+        _detailScroll = 0;
+        _dragDetailScroll = false;
         EnsureVisible(Selected);
         Invalidate();
     }
@@ -439,8 +449,46 @@ public class PerfPage : Control
     // 窗口缩放 / 尺寸变化后重新计算滚动位置
     public void Relayout()
     {
-        _scroll = 0;
+        _detailScroll = ClampDetailScroll(_detailScroll);
         if (Devices.Count > 0) EnsureVisible(Selected);
+        Invalidate();
+    }
+
+    private float MaxDetailScrollDip()
+    {
+        float viewDip = Height / Math.Max(0.01f, T.Scale);
+        return Math.Max(0f, _detailContentHDip - viewDip);
+    }
+
+    private float ClampDetailScroll(float v) => Math.Max(0f, Math.Min(v, MaxDetailScrollDip()));
+
+    private bool DetailScrollBar(out int trackTop, out int trackH, out int thumbH, out float maxScroll)
+    {
+        trackTop = T.P(4);
+        trackH = Height - T.P(8);
+        thumbH = 0;
+        maxScroll = MaxDetailScrollDip();
+        if (maxScroll <= 0.01f || trackH <= 0) return false;
+        float viewDip = Height / Math.Max(0.01f, T.Scale);
+        thumbH = Math.Max(T.P(30), (int)Math.Round(trackH * (double)viewDip / Math.Max(1f, _detailContentHDip)));
+        thumbH = Math.Min(trackH, thumbH);
+        return true;
+    }
+
+    private void DrawDetailScrollBar(Graphics g)
+    {
+        if (!DetailScrollBar(out int trackTop, out int trackH, out int thumbH, out float maxScroll)) return;
+        int x = Width - T.P(9);
+        int ty = trackTop + (int)Math.Round((trackH - thumbH) * (_detailScroll / maxScroll));
+        using var br = new SolidBrush(T.ScrollThumb);
+        g.FillRectangle(br, new Rectangle(x, ty, T.P(4), thumbH));
+    }
+
+    private void ScrollDetailBy(float deltaDip)
+    {
+        float next = ClampDetailScroll(_detailScroll + deltaDip);
+        if (Math.Abs(next - _detailScroll) < 0.01f) return;
+        _detailScroll = next;
         Invalidate();
     }
 
@@ -867,7 +915,26 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
         g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
         g.Clear(T.Bg);
         DrawTiles(g);
-        if (Devices.Count > 0) DrawDetail(g, Devices[Selected]);
+        if (Devices.Count > 0)
+        {
+            for (int pass = 0; pass < 2; pass++)
+            {
+                var state = g.Save();
+                g.TranslateTransform(0, -T.Q(_detailScroll));
+                DrawDetail(g, Devices[Selected]);
+                g.Restore(state);
+                float clamped = ClampDetailScroll(_detailScroll);
+                if (Math.Abs(clamped - _detailScroll) < 0.01f) break;
+                // 窗口变宽/变高后内容不再需要滚动：夹紧滚动值并重绘详情区，避免正文整体上移留白
+                _detailScroll = clamped;
+                if (pass == 0)
+                {
+                    using var bg = new SolidBrush(T.Bg);
+                    g.FillRectangle(bg, T.P(DetailX), 0, Width - T.P(DetailX), Height);
+                }
+            }
+            DrawDetailScrollBar(g);
+        }
     }
 
     protected override void OnPaint(PaintEventArgs e) => PaintTo(e.Graphics);
@@ -978,6 +1045,7 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
 
     private void DrawDetail(Graphics g, Device d)
     {
+        _detailContentHDip = DetailContentHDip;
         int dx = T.P(DetailX);
         int right = Width - T.P(24);
 
@@ -1221,6 +1289,21 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
         DrawText(g, value, _fValueL, _fValueC, T.Text, vx, vy);
     }
 
+    private void DrawStackedInfoRows(Graphics g, int x, float startYDip, IReadOnlyList<(string Label, string Value)> rows)
+    {
+        float labelW = 0;
+        foreach (var r in rows) labelW = Math.Max(labelW, MeasureRuns(g, r.Label, _fLabelL, _fLabelC));
+        int vx = x + (int)Math.Ceiling(labelW) + T.P(10);
+        for (int i = 0; i < rows.Count; i++)
+        {
+            float y = startYDip + i * 19f;
+            DrawText(g, rows[i].Label, _fLabelL, _fLabelC, T.Sub, x, T.P(y) + T.P(1));
+            DrawText(g, rows[i].Value, _fValueL, _fValueC, T.Text, vx,
+                T.P(y) - (T.HasCjk(rows[i].Value) ? 0 : T.P(1)));
+        }
+        _detailContentHDip = Math.Max(_detailContentHDip, startYDip + rows.Count * 19f + 24f);
+    }
+
     private void DrawCpuInfo(Graphics g, Device d)
     {
         var cpu = CpuAt(d.Ref);
@@ -1242,14 +1325,45 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
         DrawText(g, "正常运行时间", _fLabelL, _fLabelC, T.Sub, c1, T.P(613));
         DrawText(g, P.UptimeText(), _fBigL, _fBigC, T.Text, c1, T.P(625));
 
-        RightRow(g, 515, "基准速度:", $"{cpu.BaseGhz:0.00} GHz");
-        RightRow(g, 534, "插槽:", $"{cpu.Socket}");
-        RightRow(g, 553, "内核:", $"{cpu.Cores}");
-        RightRow(g, 572, "逻辑处理器:", $"{cpu.Threads}");
-        RightRow(g, 591, "虚拟化:", cpu.Virtualization);
-        RightRow(g, 610, "L1 缓存:", cpu.L1);
-        RightRow(g, 629, "L2 缓存:", cpu.L2);
-        RightRow(g, 648, "L3 缓存:", cpu.L3);
+        var rows = new (string Label, string Value)[]
+        {
+            ("基准速度:", $"{cpu.BaseGhz:0.00} GHz"),
+            ("插槽:", $"{cpu.Socket}"),
+            ("内核:", $"{cpu.Cores}"),
+            ("逻辑处理器:", $"{cpu.Threads}"),
+            ("虚拟化:", cpu.Virtualization),
+            ("L1 缓存:", cpu.L1),
+            ("L2 缓存:", cpu.L2),
+            ("L3 缓存:", cpu.L3)
+        };
+
+        // 左侧大数值变宽时，右侧信息列整体右移避开；窗口太窄放不下时改为下方排布
+        float leftEnd = Math.Max(
+            Math.Max(c1 + MeasureRuns(g, $"{Proc:0}", _fBigL, _fBigC), c2 + MeasureRuns(g, $"{Threads:0}", _fBigL, _fBigC)),
+            c3 + MeasureRuns(g, $"{Handles:0}", _fBigL, _fBigC));
+        leftEnd = Math.Max(leftEnd, Math.Max(c1 + MeasureRuns(g, $"{load:0}%", _fBigL, _fBigC),
+            Math.Max(c2 + MeasureRuns(g, $"{ghz:0.00} GHz", _fBigL, _fBigC), c1 + MeasureRuns(g, P.UptimeText(), _fBigL, _fBigC))));
+        float maxLabelW = 0, maxValueW = 0;
+        foreach (var (label, value) in rows)
+        {
+            maxLabelW = Math.Max(maxLabelW, MeasureRuns(g, label, _fLabelL, _fLabelC));
+            maxValueW = Math.Max(maxValueW, MeasureRuns(g, value, _fValueL, _fValueC));
+        }
+        int rightLimit = Width - T.P(24);
+        bool stack = IsNarrowDetail ||
+            leftEnd + T.P(16) + maxLabelW + T.P(8) + maxValueW > rightLimit - T.P(4);
+        if (stack)
+        {
+            DrawStackedInfoRows(g, c1, 674f, rows);
+        }
+        else
+        {
+            int lx = Math.Max(T.P(439.5f), (int)Math.Ceiling(leftEnd) + T.P(16));
+            int vx = Math.Max(T.P(513.8f), lx + (int)Math.Ceiling(maxLabelW) + T.P(8));
+            float lxDipped = lx / T.Scale, vxDipped = vx / T.Scale;
+            for (int i = 0; i < rows.Length; i++)
+                RightRow(g, 515 + i * 19, rows[i].Label, rows[i].Value, lxDipped, vxDipped);
+        }
     }
 
     private static string NetScaleText(NetSpec n) => $"{n.MaxMbps:0.#} Mbps";
@@ -1332,6 +1446,7 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
             ("为硬件保留的内存:", P.Mem.HardwareReserved)
         };
 
+        bool narrow = IsNarrowDetail;
         Font bigL = _fBigL, bigC = _fBigC;
         Font? tmpL = null, tmpC = null;
         int c2 = 0, c2b = 0, c2c = 0, xRight = 0;
@@ -1364,6 +1479,7 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
                 float rowW = lw + T.P(8) + vw;
                 if (rowW > rightBlockW) rightBlockW = rowW;
             }
+            if (narrow) rightBlockW = 0;
         }
 
         MeasureLayout();
@@ -1399,13 +1515,20 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
             DrawText(g, pagedText, bigL, bigC, T.Text, c1, T.P(v3));
             DrawText(g, nonPagedText, bigL, bigC, T.Text, c2c, T.P(v3));
 
-            int vy = 534;
-            int rightValX = xRight + (int)Math.Ceiling(maxRightLabel) + T.P(8);
-            foreach (var (label, value) in rightRows)
+            if (narrow)
             {
-                DrawText(g, label, _fLabelL, _fLabelC, T.Sub, xRight, T.P(vy) + T.P(1));
-                DrawText(g, value, _fValueL, _fValueC, T.Text, rightValX, T.P(vy) - (T.HasCjk(value) ? 0 : T.P(1)));
-                vy += 19;
+                DrawStackedInfoRows(g, c1, 692f, rightRows);
+            }
+            else
+            {
+                int vy = 534;
+                int rightValX = xRight + (int)Math.Ceiling(maxRightLabel) + T.P(8);
+                foreach (var (label, value) in rightRows)
+                {
+                    DrawText(g, label, _fLabelL, _fLabelC, T.Sub, xRight, T.P(vy) + T.P(1));
+                    DrawText(g, value, _fValueL, _fValueC, T.Text, rightValX, T.P(vy) - (T.HasCjk(value) ? 0 : T.P(1)));
+                    vy += 19;
+                }
             }
         }
         finally
@@ -1562,33 +1685,71 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
         // 左侧统计：第一行 活动时间 / 平均响应时间，第二行 读取速度 / 写入速度
         // 横向位置按真机 1122 参考图比例换算（图表宽 W）：第二列 12.8%W，写入条 14.5%W，右栏标签 34.3%W，值 46.4%W
         double W = right - dx;
-        int c1 = dx, c2 = dx + (int)Math.Round(0.128 * W);
-        int barRead = dx, r2c1 = dx + T.P(9);
-        int barWrite = dx + (int)Math.Round(0.145 * W), r2c2 = barWrite + T.P(9);
-        DrawText(g, "活动时间", _fLabelL, _fLabelC, T.Sub, c1, T.P(583));
-        DrawText(g, "平均响应时间", _fLabelL, _fLabelC, T.Sub, c2, T.P(583));
-        DrawText(g, $"{load:0}%", _fBigL, _fBigC, T.Text, c1, T.P(601));
-        DrawText(g, RespText(resp), _fBigL, _fBigC, T.Text, c2, T.P(601));
+        string loadText = $"{load:0}%", respText = RespText(resp);
+        string readText = SpeedText(read), writeText = SpeedText(write);
+        if (IsNarrowDetail)
+        {
+            // 窄窗口：统计按内容宽度排两列，右栏信息整体移到下方，避免列间文字互相压住
+            int c1n = dx;
+            float col1W = Math.Max(MeasureRuns(g, "活动时间", _fLabelL, _fLabelC), MeasureRuns(g, loadText, _fBigL, _fBigC));
+            int c2n = c1n + (int)Math.Ceiling(col1W) + T.P(24);
+            DrawText(g, "活动时间", _fLabelL, _fLabelC, T.Sub, c1n, T.P(583));
+            DrawText(g, "平均响应时间", _fLabelL, _fLabelC, T.Sub, c2n, T.P(583));
+            DrawText(g, loadText, _fBigL, _fBigC, T.Text, c1n, T.P(601));
+            DrawText(g, respText, _fBigL, _fBigC, T.Text, c2n, T.P(601));
 
-        using (var br = new SolidBrush(T.ChartLine(d.Line)))
-            g.FillRectangle(br, new Rectangle(barRead, T.P(629), Math.Max(2, T.P(1.6f)), T.P(52)));
-        using (var pen = new Pen(T.ChartLine(d.Line), T.Q(1.6f)) { DashStyle = DashStyle.Dash, DashCap = DashCap.Round })
-            g.DrawLine(pen, barWrite + T.P(0.8f), T.P(630), barWrite + T.P(0.8f), T.P(680));
-        DrawText(g, "读取速度", _fLabelL, _fLabelC, T.Sub, r2c1, T.P(632));
-        DrawText(g, "写入速度", _fLabelL, _fLabelC, T.Sub, r2c2, T.P(632));
-        DrawText(g, SpeedText(read), _fBigL, _fBigC, T.Text, r2c1, T.P(650));
-        DrawText(g, SpeedText(write), _fBigL, _fBigC, T.Text, r2c2, T.P(650));
+            int rTextX = c1n + T.P(9);
+            float readW = Math.Max(MeasureRuns(g, "读取速度", _fLabelL, _fLabelC), MeasureRuns(g, readText, _fBigL, _fBigC));
+            int barWrite2 = c1n + (int)Math.Ceiling(T.P(9) + readW + T.P(22));
+            int wTextX = barWrite2 + T.P(9);
+            using (var br = new SolidBrush(T.ChartLine(d.Line)))
+                g.FillRectangle(br, new Rectangle(c1n, T.P(629), Math.Max(2, T.P(1.6f)), T.P(52)));
+            using (var pen = new Pen(T.ChartLine(d.Line), T.Q(1.6f)) { DashStyle = DashStyle.Dash, DashCap = DashCap.Round })
+                g.DrawLine(pen, barWrite2 + T.P(0.8f), T.P(630), barWrite2 + T.P(0.8f), T.P(680));
+            DrawText(g, "读取速度", _fLabelL, _fLabelC, T.Sub, rTextX, T.P(632));
+            DrawText(g, "写入速度", _fLabelL, _fLabelC, T.Sub, wTextX, T.P(632));
+            DrawText(g, readText, _fBigL, _fBigC, T.Text, rTextX, T.P(650));
+            DrawText(g, writeText, _fBigL, _fBigC, T.Text, wTextX, T.P(650));
 
-        // 右侧 5 行信息
-        // RightRow 接收 DIP；dx/right/W 是像素，需除以缩放系数换算回 DIP
-        // 真机 24H2 磁盘页右栏位于图表右半区（旧版全窗参考 61%/69% 窗口宽，24H2 实拍 71%/79%）
-        float lxDipped = (dx + (float)(0.48 * W)) / T.Scale;
-        float vxDipped = (dx + (float)(0.61 * W)) / T.Scale;
-        RightRow(g, 583, "容量:", SizeText(disk.CapacityGb), lxDipped, vxDipped);
-        RightRow(g, 602, "已格式化:", SizeText(disk.FormattedEffective), lxDipped, vxDipped);
-        RightRow(g, 621, "系统磁盘:", disk.IsSystem ? "是" : "否", lxDipped, vxDipped);
-        RightRow(g, 640, "页面文件:", disk.HasPageFile ? "是" : "否", lxDipped, vxDipped);
-        RightRow(g, 659, "类型:", disk.Type, lxDipped, vxDipped);
+            DrawStackedInfoRows(g, dx, 692f, new[]
+            {
+                ("容量:", SizeText(disk.CapacityGb)),
+                ("已格式化:", SizeText(disk.FormattedEffective)),
+                ("系统磁盘:", disk.IsSystem ? "是" : "否"),
+                ("页面文件:", disk.HasPageFile ? "是" : "否"),
+                ("类型:", disk.Type)
+            });
+        }
+        else
+        {
+            int c1 = dx, c2 = dx + (int)Math.Round(0.128 * W);
+            int barRead = dx, r2c1 = dx + T.P(9);
+            int barWrite = dx + (int)Math.Round(0.145 * W), r2c2 = barWrite + T.P(9);
+            DrawText(g, "活动时间", _fLabelL, _fLabelC, T.Sub, c1, T.P(583));
+            DrawText(g, "平均响应时间", _fLabelL, _fLabelC, T.Sub, c2, T.P(583));
+            DrawText(g, loadText, _fBigL, _fBigC, T.Text, c1, T.P(601));
+            DrawText(g, respText, _fBigL, _fBigC, T.Text, c2, T.P(601));
+
+            using (var br = new SolidBrush(T.ChartLine(d.Line)))
+                g.FillRectangle(br, new Rectangle(barRead, T.P(629), Math.Max(2, T.P(1.6f)), T.P(52)));
+            using (var pen = new Pen(T.ChartLine(d.Line), T.Q(1.6f)) { DashStyle = DashStyle.Dash, DashCap = DashCap.Round })
+                g.DrawLine(pen, barWrite + T.P(0.8f), T.P(630), barWrite + T.P(0.8f), T.P(680));
+            DrawText(g, "读取速度", _fLabelL, _fLabelC, T.Sub, r2c1, T.P(632));
+            DrawText(g, "写入速度", _fLabelL, _fLabelC, T.Sub, r2c2, T.P(632));
+            DrawText(g, readText, _fBigL, _fBigC, T.Text, r2c1, T.P(650));
+            DrawText(g, writeText, _fBigL, _fBigC, T.Text, r2c2, T.P(650));
+
+            // 右侧 5 行信息
+            // RightRow 接收 DIP；dx/right/W 是像素，需除以缩放系数换算回 DIP
+            // 真机 24H2 磁盘页右栏位于图表右半区（旧版全窗参考 61%/69% 窗口宽，24H2 实拍 71%/79%）
+            float lxDipped = (dx + (float)(0.48 * W)) / T.Scale;
+            float vxDipped = (dx + (float)(0.61 * W)) / T.Scale;
+            RightRow(g, 583, "容量:", SizeText(disk.CapacityGb), lxDipped, vxDipped);
+            RightRow(g, 602, "已格式化:", SizeText(disk.FormattedEffective), lxDipped, vxDipped);
+            RightRow(g, 621, "系统磁盘:", disk.IsSystem ? "是" : "否", lxDipped, vxDipped);
+            RightRow(g, 640, "页面文件:", disk.HasPageFile ? "是" : "否", lxDipped, vxDipped);
+            RightRow(g, 659, "类型:", disk.Type, lxDipped, vxDipped);
+        }
     }
 
     // 网络吞吐量图：接收实线+粉色填充，发送虚线；右侧为窗口峰值线标注
@@ -1728,13 +1889,34 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
             (591, "物理位置:", gpu.Location),
             (610, "为硬件保留的内存:", gpu.HardwareReserved)
         };
-        float labelW = 0;
-        foreach (var r in rows) labelW = Math.Max(labelW, MeasureRuns(g, r.Label, _fLabelL, _fLabelC));
-        int vx = rx + (int)Math.Ceiling(labelW) + T.P(10);
+        float labelW = 0, maxValueW = 0;
         foreach (var r in rows)
         {
-            DrawText(g, r.Label, _fLabelL, _fLabelC, T.Sub, rx, T.P(r.Y) + T.P(1));
-            DrawText(g, r.Value, _fValueL, _fValueC, T.Text, vx, T.P(r.Y) - (T.HasCjk(r.Value) ? 0 : T.P(1)));
+            labelW = Math.Max(labelW, MeasureRuns(g, r.Label, _fLabelL, _fLabelC));
+            maxValueW = Math.Max(maxValueW, MeasureRuns(g, r.Value, _fValueL, _fValueC));
+        }
+        int vx = rx + (int)Math.Ceiling(labelW) + T.P(10);
+        bool stackRight = vx + (int)Math.Ceiling(maxValueW) > right - T.P(2);
+        if (stackRight)
+        {
+            // 窄窗口下右侧硬件信息改为在下方单独排布，避免列被裁切
+            float sy = 690f;
+            _detailContentHDip = Math.Max(DetailContentHDip, sy + rows.Length * 19f + 24f);
+            int svx = x1 + (int)Math.Ceiling(labelW) + T.P(10);
+            for (int i = 0; i < rows.Length; i++)
+            {
+                float y = sy + i * 19f;
+                DrawText(g, rows[i].Label, _fLabelL, _fLabelC, T.Sub, x1, T.P(y) + T.P(1));
+                DrawText(g, rows[i].Value, _fValueL, _fValueC, T.Text, svx, T.P(y) - (T.HasCjk(rows[i].Value) ? 0 : T.P(1)));
+            }
+        }
+        else
+        {
+            foreach (var r in rows)
+            {
+                DrawText(g, r.Label, _fLabelL, _fLabelC, T.Sub, rx, T.P(r.Y) + T.P(1));
+                DrawText(g, r.Value, _fValueL, _fValueC, T.Text, vx, T.P(r.Y) - (T.HasCjk(r.Value) ? 0 : T.P(1)));
+            }
         }
     }
 
@@ -1799,8 +1981,13 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
         DrawText(g, $"{load:0}%", _fBigL, _fBigC, T.Text, c1, T.P(527));
         DrawText(g, e.Tops, _fBigL, _fBigC, T.Text, c2, T.P(527));
 
-        RightRow(g, 515, "驱动版本:", e.Driver);
-        RightRow(g, 534, "内存:", e.Memory);
+        if (IsNarrowDetail)
+            DrawStackedInfoRows(g, c1, 574f, new[] { ("驱动版本:", e.Driver), ("内存:", e.Memory) });
+        else
+        {
+            RightRow(g, 515, "驱动版本:", e.Driver);
+            RightRow(g, 534, "内存:", e.Memory);
+        }
     }
 
     private void DrawNetInfo(Graphics g, Device d)
@@ -1825,10 +2012,23 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
         DrawText(g, "接收", _fLabelL, _fLabelC, T.Sub, tx, T.P(636));
         DrawText(g, $"{NetFmt(recv)} Kbps", _fNetBigL, _fNetBigC, T.Text, tx, T.P(648));
 
-        RightRow(g, 583, "适配器名称:", n.AdapterName, 354, 430);
-        RightRow(g, 602, "连接类型:", n.ConnType, 354, 430);
-        RightRow(g, 622, "IPv4 地址:", n.IPv4, 354, 430);
-        RightRow(g, 641, "IPv6 地址:", n.IPv6, 354, 430);
+        if (IsNarrowDetail)
+        {
+            DrawStackedInfoRows(g, c1, 690f, new[]
+            {
+                ("适配器名称:", n.AdapterName),
+                ("连接类型:", n.ConnType),
+                ("IPv4 地址:", n.IPv4),
+                ("IPv6 地址:", n.IPv6)
+            });
+        }
+        else
+        {
+            RightRow(g, 583, "适配器名称:", n.AdapterName, 354, 430);
+            RightRow(g, 602, "连接类型:", n.ConnType, 354, 430);
+            RightRow(g, 622, "IPv4 地址:", n.IPv4, 354, 430);
+            RightRow(g, 641, "IPv6 地址:", n.IPv6, 354, 430);
+        }
     }
 
     // WinUI 的字体回退：拉丁/数字用 Segoe UI Variable Text，中文及全角标点回退到 Microsoft YaHei UI。
@@ -1907,6 +2107,19 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
+        if (_dragDetailScroll)
+        {
+            if (!DetailScrollBar(out int trackTop, out int trackH, out int thumbH, out float maxScroll) || trackH <= thumbH)
+            {
+                _dragDetailScroll = false;
+                return;
+            }
+            float frac = Math.Clamp((e.Y - _dragDetailOffset - trackTop) / (float)(trackH - thumbH), 0f, 1f);
+            _detailScroll = ClampDetailScroll(frac * maxScroll);
+            Cursor = Cursors.Default;
+            Invalidate();
+            return;
+        }
         int edge = EdgeAt(e);
         Cursor = edge == 0 || Host == null ? Cursors.Default : Host.CursorForEdge(edge);
     }
@@ -1924,6 +2137,24 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
         {
             int edge = EdgeAt(e);
             if (edge != 0) { Host!.BeginManualResize(edge); return; }
+            if (DetailScrollBar(out int trackTop, out int trackH, out int thumbH, out float maxScroll) &&
+                e.X >= Width - T.P(18))
+            {
+                int ty = trackTop + (int)Math.Round((trackH - thumbH) * (_detailScroll / maxScroll));
+                if (e.Y >= ty && e.Y <= ty + thumbH)
+                {
+                    _dragDetailScroll = true;
+                    _dragDetailOffset = e.Y - ty;
+                    Capture = true;
+                }
+                else if (trackH > thumbH)
+                {
+                    float frac = Math.Clamp((e.Y - trackTop - thumbH / 2f) / (float)(trackH - thumbH), 0f, 1f);
+                    _detailScroll = ClampDetailScroll(frac * maxScroll);
+                    Invalidate();
+                }
+                return;
+            }
         }
         int listRight = T.P(ListX + TileW);
         if (e.X >= T.P(2) && e.X < listRight && e.Y >= T.P(TileTop) && e.Y < Height)
@@ -1945,19 +2176,36 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
     protected override void OnMouseWheel(MouseEventArgs e)
     {
         base.OnMouseWheel(e);
+        int listRight = T.P(ListX + TileW + 8);
         float contentH = TileTop * 2 + ContentHDip();
-        if (T.P(contentH) <= Height) return;
-        float maxScroll = Math.Max(0, contentH - ViewHDip);
-        _scroll = Math.Max(0, Math.Min(_scroll - Math.Sign(e.Delta) * 24, maxScroll));
-        Invalidate();
+        bool canList = T.P(contentH) > Height;
+        bool canDetail = MaxDetailScrollDip() > 0.01f;
+        if (e.X <= listRight && canList)
+        {
+            float maxScroll = Math.Max(0, contentH - ViewHDip);
+            _scroll = Math.Max(0, Math.Min(_scroll - Math.Sign(e.Delta) * 24, maxScroll));
+            Invalidate();
+        }
+        else if (canDetail)
+        {
+            ScrollDetailBy(-Math.Sign(e.Delta) * 48f);
+        }
     }
 
     // ---------------- 图表右键菜单 / 复制 ----------------
-    private Rectangle ChartRect => new Rectangle(T.P(DetailX), T.P(ChartTop), ChartRight - T.P(DetailX), T.P(ChartBottom) - T.P(ChartTop));
+    private Rectangle ChartRect =>
+        new(T.P(DetailX), (int)Math.Round(T.P(ChartTop) - T.Q(_detailScroll)),
+            ChartRight - T.P(DetailX), T.P(ChartBottom) - T.P(ChartTop));
 
     protected override void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);
+        if (_dragDetailScroll && e.Button == MouseButtons.Left)
+        {
+            _dragDetailScroll = false;
+            Capture = false;
+            return;
+        }
         if (e.Button == MouseButtons.Right && ChartRect.Contains(e.Location))
             ShowChartMenu(PointToScreen(e.Location));
     }

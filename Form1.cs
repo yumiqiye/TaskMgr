@@ -160,6 +160,7 @@ public class MainForm : Form
                 var b = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
                 string state = WindowState == FormWindowState.Maximized ? "max" : "normal";
                 AppSettings.WindowBounds = $"{state}|{b.X},{b.Y},{b.Width},{b.Height}";
+                AppSettings.WindowScale = T.Scale;
                 AppSettings.LastDevice = _page.CurrentDeviceKey;
                 AppSettings.LastCpuView = _page.CurrentCpuViewFlags;
                 AppSettings.Save();
@@ -279,6 +280,17 @@ public class MainForm : Form
             var nums = parts[1].Split(',');
             if (nums.Length != 4 || !int.TryParse(nums[0], out int x) || !int.TryParse(nums[1], out int y) ||
                 !int.TryParse(nums[2], out int w) || !int.TryParse(nums[3], out int h)) return;
+            // 跨 DPI 重启时按 DIP 保持相同的窗口逻辑尺寸（旧版配置没有 WindowScale 时原样恢复）
+            double savedScale = AppSettings.WindowScale;
+            if (savedScale > 0.01 && Math.Abs(savedScale - T.Scale) > 0.001)
+            {
+                double f = T.Scale / savedScale;
+                int cx = x + w / 2, cy = y + h / 2;
+                w = Math.Max(MinimumSize.Width, (int)Math.Round(w * f));
+                h = Math.Max(MinimumSize.Height, (int)Math.Round(h * f));
+                x = cx - w / 2;
+                y = cy - h / 2;
+            }
             var wa = Screen.FromPoint(new Point(x + w / 2, y + h / 2)).WorkingArea;
             if (w < MinimumSize.Width || h < MinimumSize.Height) return;
             // 保证标题栏至少有一部分在屏幕工作区内
@@ -390,18 +402,33 @@ public class MainForm : Form
     // 把客户区精确锁定为 1360×795 DIP（125% = 1700×994 px）。
     // 句柄创建完成后 WinForms 会再按缓存的非客户边框修正一次窗口尺寸（高度多出 47px），
     // 所以显示时和离屏自检都要在句柄就绪后再锁一次。
-    internal void FitClient()
+    internal void FitClient(float? scaleOverride = null, SizeF? logicalClient = null)
     {
-        T.Init(DeviceDpi / 96f);
+        T.Init(scaleOverride ?? DeviceDpi / 96f);
+        MinimumSize = new Size(T.P(760), T.P(480));
         var wa = Screen.FromControl(this).WorkingArea;
-        var want = new Size(Math.Min(T.P(1360f), Math.Max(T.P(600), wa.Width - T.P(24))),
+        Size want;
+        if (logicalClient.HasValue)
+        {
+            // 跨 DPI 监视器移动时保持逻辑尺寸不变，只按新缩放换算像素
+            int maxW = Math.Max(MinimumSize.Width, wa.Width - T.P(24));
+            int maxH = Math.Max(MinimumSize.Height, wa.Height - T.P(24));
+            want = new Size(
+                Math.Min(maxW, Math.Max(MinimumSize.Width, (int)Math.Round(logicalClient.Value.Width * T.Scale))),
+                Math.Min(maxH, Math.Max(MinimumSize.Height, (int)Math.Round(logicalClient.Value.Height * T.Scale))));
+        }
+        else
+        {
+            want = new Size(Math.Min(T.P(1360f), Math.Max(T.P(600), wa.Width - T.P(24))),
                             Math.Min(T.P(795f), Math.Max(T.P(420), wa.Height - T.P(24))));
+        }
         ClientSize = want;
         for (int k = 0; k < 3 && ClientSize != want; k++)
             ClientSize = new Size(want.Width - (ClientSize.Width - want.Width), want.Height - (ClientSize.Height - want.Height));
         LayoutPage();
         if (_page != null) _page.Relayout();
         _chrome?.Invalidate();
+        Invalidate(true);
     }
 
     private void ToggleMaximize(bool? forceMax = null, Rectangle? area = null)
@@ -436,6 +463,12 @@ public class MainForm : Form
     // 标题 12 DIP 常规、页头 14 DIP 常规、按钮 12 DIP 常规
     private void InitFonts()
     {
+        _fTitle?.Dispose();
+        _fRun?.Dispose();
+        _fRail?.Dispose();
+        _fHeader?.Dispose();
+        _fGlyph?.Dispose();
+        _fDots?.Dispose();
         _fTitle = T.Make(T.FamCjk, 12);
         _fRun = T.Make(T.FamCjk, 12);
         _fRail = T.Make(T.FamCjk, 12);
@@ -446,10 +479,27 @@ public class MainForm : Form
 
     protected override void OnDpiChanged(DpiChangedEventArgs e)
     {
-        T.Init(e.DeviceDpiNew / 96f);
-        InitFonts();
-        FitClient();
+        float oldScale = T.Scale > 0.01f ? T.Scale : (e.DeviceDpiOld > 0 ? e.DeviceDpiOld / 96f : 1f);
+        Size oldClient = ClientSize;
+        SizeF logical = new SizeF(oldClient.Width / oldScale, oldClient.Height / oldScale);
+        float scale = e.DeviceDpiNew / 96f;
+        T.Init(scale);
         base.OnDpiChanged(e);
+        T.Init(scale);
+        InitFonts();
+        if (WindowState == FormWindowState.Normal)
+        {
+            FitClient(scale, logical);
+        }
+        else
+        {
+            MinimumSize = new Size(T.P(760), T.P(480));
+            LayoutPage();
+            _page?.Relayout();
+        }
+        UpdateDwmAttributes();
+        _chrome?.Invalidate();
+        Invalidate(true);
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
@@ -461,13 +511,27 @@ public class MainForm : Form
 
     private void ShowEditor()
     {
-        using var dlg = new EditDialog(_p);
-        dlg.ShowDialog(this);
-        if (dlg.Saved)
+        float prevScale = T.Scale;
+        try
         {
-            _p.NormalizeRanges();
-            ProfileStore.Save(_p);
-            _page.Reload();
+            using var dlg = new EditDialog(_p);
+            dlg.ShowDialog(this);
+            if (dlg.Saved)
+            {
+                _p.NormalizeRanges();
+                ProfileStore.Save(_p);
+                _page.Reload();
+            }
+        }
+        finally
+        {
+            T.Init(prevScale);
+            if (_restoreUi)
+            {
+                UpdateDwmAttributes();
+                _chrome?.Invalidate();
+                _page?.Invalidate();
+            }
         }
     }
 
@@ -935,7 +999,7 @@ internal class ChromeLayer : Control
     {
         e.Graphics.Clear(T.Bg);
         try { _f.DrawChrome(e.Graphics); }
-        catch (Exception ex) { File.WriteAllText(@"E:\新建文件夹\TaskMgr\shots2\paint.log", ex.ToString()); }
+        catch { }
     }
 
     protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); _f.ChromeMouseMove(e); }

@@ -60,10 +60,11 @@ internal sealed class ServerConfigDialog : Form
         Text = "任务管理器 — 配置服务器";
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.CenterParent;
+        AutoScaleMode = AutoScaleMode.None;
         ShowInTaskbar = false;
         KeyPreview = true;
         DoubleBuffered = true;
-        T.Init(DeviceDpi / 96f);
+        T.Init(T.Scale > 0.01f ? T.Scale : DeviceDpi / 96f);
         T.ApplyTheme(AppSettings.ThemeMode);
         _lastDark = T.Dark;
         ClientSize = new Size(S(640), S(520));

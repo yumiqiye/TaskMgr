@@ -56,9 +56,10 @@ public class EditDialog : Form
         Text = "任务管理器 — 系统规格";
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.CenterParent;
+        AutoScaleMode = AutoScaleMode.None;
         KeyPreview = true;
         DoubleBuffered = true;
-        T.Init(DeviceDpi / 96f);
+        T.Init(T.Scale > 0.01f ? T.Scale : DeviceDpi / 96f);
         T.ApplyTheme(AppSettings.ThemeMode);
         _lastDark = T.Dark;
         var wa = (Screen.PrimaryScreen ?? Screen.AllScreens[0]).WorkingArea;
@@ -1062,6 +1063,7 @@ public class EditDialog : Form
             Text = title,
             FormBorderStyle = FormBorderStyle.FixedDialog,
             StartPosition = FormStartPosition.CenterParent,
+            AutoScaleMode = AutoScaleMode.None,
             MaximizeBox = false,
             MinimizeBox = false,
             ShowInTaskbar = false,

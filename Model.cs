@@ -538,6 +538,7 @@ public static class AppSettings
         public string ThemeMode { get; set; } = "system";
         public string StartupScheme { get; set; } = "";
         public string WindowBounds { get; set; } = "";
+        public double WindowScale { get; set; } = 0;
         public string LastDevice { get; set; } = "";
         public int LastCpuView { get; set; } = 0;
     }
@@ -569,6 +570,7 @@ public static class AppSettings
         _d.ThemeMode = T.NormalizeMode(_d.ThemeMode);
         _d.StartupScheme ??= "";
         _d.WindowBounds ??= "";
+        if (_d.WindowScale < 0.5 || _d.WindowScale > 8) _d.WindowScale = 0;
         _d.LastDevice ??= "";
         if (_d.LastCpuView < 0 || _d.LastCpuView > 7) _d.LastCpuView = 0;
     }
@@ -589,6 +591,12 @@ public static class AppSettings
     {
         get { EnsureLoaded(); return _d.WindowBounds ?? ""; }
         set { EnsureLoaded(); _d.WindowBounds = value ?? ""; }
+    }
+
+    public static double WindowScale
+    {
+        get { EnsureLoaded(); return _d.WindowScale; }
+        set { EnsureLoaded(); _d.WindowScale = value; }
     }
 
     public static string LastDevice
