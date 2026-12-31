@@ -14,7 +14,7 @@ public class EditDialog : Form
     public bool Saved { get; private set; }
     private readonly Profile _p;
     private readonly Panel _host = new();
-    private readonly List<(TextBox box, Action<string> apply)> _fields = new();
+    private readonly List<(Panel parent, TextBox box, Action<string> apply)> _fields = new();
     private readonly Dictionary<string, Panel> _pages = new();
     private readonly Dictionary<string, FlatBtn> _navButtons = new();
     private readonly Dictionary<string, Action> _rebuilders = new();
@@ -41,8 +41,10 @@ public class EditDialog : Form
     private string _section = "系统";
     private bool _themeLoading;
     private bool _lastDark;
-    private readonly List<(TextBox Box, Func<string> Auto)> _autoBoxes = new();
-    private readonly List<Action> _autoPairs = new();
+    private readonly List<(Panel parent, TextBox Box, Func<string> Auto)> _autoBoxes = new();
+    private readonly List<(Panel parent, Action Fix)> _autoPairs = new();
+    private readonly Profile _original;
+    private TextBox? _processorBox;
 
     private const int SideW = 190, TitleH = 48, BottomH = 64;
     private const int PageW = 690;
@@ -67,6 +69,7 @@ public class EditDialog : Form
                               Math.Min(T.P(660), wa.Height - T.P(24)));
         BackColor = T.Bg;
         _p.NormalizeRanges();
+        _original = SchemeStore.Clone(_p);
 
         BuildChrome();
         BuildBody();
@@ -203,14 +206,21 @@ public class EditDialog : Form
     private void ReloadAll(string section)
     {
         SuspendLayout();
-        Controls.Clear();
+        // 保留 _host 本身（只清空并释放其内部的页面），其余顶栏/左侧/底栏控件全部释放重建
+        for (int i = Controls.Count - 1; i >= 0; i--)
+        {
+            var c = Controls[i];
+            if (ReferenceEquals(c, _host)) { Controls.RemoveAt(i); continue; }
+            Controls.RemoveAt(i);
+            try { c.Dispose(); } catch { }
+        }
         _navButtons.Clear();
         _extrasNavBtn = null;
         _addHardwareBtn = null;
         BackColor = T.Bg;
         BuildChrome();
         _host.SuspendLayout();
-        _host.Controls.Clear();
+        ClearControls(_host);
         _pages.Clear();
         _fields.Clear();
         _rebuilders.Clear();
@@ -295,7 +305,7 @@ public class EditDialog : Form
         if (auto != null)
         {
             box.PlaceholderText = "自动";
-            _autoBoxes.Add((box, auto));
+            _autoBoxes.Add((parent, box, auto));
             box.Leave += (_, _) =>
             {
                 if (string.IsNullOrWhiteSpace(box.Text))
@@ -362,7 +372,7 @@ public class EditDialog : Form
             b1.PlaceholderText = "自动"; b2.PlaceholderText = "自动";
             b1.Leave += (_, _) => DoAuto();
             b2.Leave += (_, _) => DoAuto();
-            _autoPairs.Add(() =>
+            _autoPairs.Add((parent, () =>
             {
                 DoAuto();
                 if (auto != null)
@@ -371,7 +381,7 @@ public class EditDialog : Form
                     setMin(intFmt ? Math.Round(ParseD(b1.Text, min)) : ParseD(b1.Text, min));
                     setMax(intFmt ? Math.Round(ParseD(b2.Text, max)) : ParseD(b2.Text, max));
                 }
-            });
+            }));
         }
         if (live)
         {
@@ -382,16 +392,35 @@ public class EditDialog : Form
         {
             b1.TextChanged += (_, _) => { if (!filling) MarkCustom(); };
             b2.TextChanged += (_, _) => { if (!filling) MarkCustom(); };
-            _fields.Add((b1, v => setMin(Math.Round(string.IsNullOrWhiteSpace(v) && auto != null ? auto().lo : ParseD(v, min)))));
-            _fields.Add((b2, v => setMax(Math.Round(string.IsNullOrWhiteSpace(v) && auto != null ? auto().hi : ParseD(v, max)))));
+            _fields.Add((parent, b1, v => setMin(Math.Round(string.IsNullOrWhiteSpace(v) && auto != null ? auto().lo : ParseD(v, min)))));
+            _fields.Add((parent, b2, v => setMax(Math.Round(string.IsNullOrWhiteSpace(v) && auto != null ? auto().hi : ParseD(v, max)))));
         }
+    }
+
+    // 清空并释放子控件（字体由 T.F 缓存复用，不在这里释放），避免搜索过滤等高频重建时泄漏窗口句柄
+    private static void ClearControls(Control parent)
+    {
+        for (int i = parent.Controls.Count - 1; i >= 0; i--)
+        {
+            var c = parent.Controls[i];
+            parent.Controls.RemoveAt(i);
+            try { c.Dispose(); } catch { }
+        }
+    }
+
+    // 重建某个页面时清掉该页旧控件留下的输入框/自动计算闭包，避免保存时用旧值覆盖新数据
+    private void ClearPageMeta(Panel parent)
+    {
+        _fields.RemoveAll(x => x.parent == parent);
+        _autoBoxes.RemoveAll(x => x.parent == parent);
+        _autoPairs.RemoveAll(x => x.parent == parent);
     }
 
     private void ResolveAutoFields()
     {
-        foreach (var (box, auto) in _autoBoxes)
+        foreach (var (_, box, auto) in _autoBoxes)
             if (string.IsNullOrWhiteSpace(box.Text)) box.Text = auto();
-        foreach (var fix in _autoPairs) fix();
+        foreach (var (_, fix) in _autoPairs) fix();
     }
 
     private TextBox Field(Panel parent, string caption, string value, Action<string> apply, int col, ref int row)
@@ -410,7 +439,7 @@ public class EditDialog : Form
         };
         parent.Controls.Add(lbl);
         parent.Controls.Add(box);
-        _fields.Add((box, apply));
+        _fields.Add((parent, box, apply));
         return box;
     }
 
@@ -438,7 +467,7 @@ public class EditDialog : Form
         Field(p, "版本", _p.OsVersion, v => _p.OsVersion = v, col, ref row);
         row++; col = 0;
         Field(p, "内部版本", _p.OsBuild, v => _p.OsBuild = v, col, ref row); col++;
-        Field(p, "处理器", _p.Processor, v => _p.Processor = v, col, ref row);
+        _processorBox = Field(p, "处理器", _p.Processor, v => _p.Processor = v, col, ref row);
         row++;
 
         // 外观模式（浅色 / 深色 / 跟随系统）
@@ -490,7 +519,8 @@ public class EditDialog : Form
         var p = NewPage("CPU");
         void rebuild()
         {
-            p.Controls.Clear();
+            ClearPageMeta(p);
+            ClearControls(p);
             p.Controls.Add(new Label { Text = "CPU", ForeColor = T.Text, Font = T.F(16, FontStyle.Bold), AutoSize = true, Location = new Point(0, 0) });
             int y = 42;
             for (int i = 0; i < _p.Cpus.Count; i++)
@@ -502,6 +532,7 @@ public class EditDialog : Form
                     _p.Cpus.RemoveAt(idx);
                     _p.Cpu = _p.Cpus[0];
                     _p.Processor = _p.Cpus[0].Name;
+                    SyncProcessorField();
                     rebuild();
                 } : null);
                 y += 40;
@@ -542,7 +573,8 @@ public class EditDialog : Form
         var p = NewPage("运行内存");
         void rebuild()
         {
-            p.Controls.Clear();
+            ClearPageMeta(p);
+            ClearControls(p);
             p.Controls.Add(new Label { Text = "运行内存", ForeColor = T.Text, Font = T.F(16, FontStyle.Bold), AutoSize = true, Location = new Point(0, 0) });
             int y = 46;
 
@@ -660,7 +692,8 @@ public class EditDialog : Form
         var p = NewPage("存储");
         void rebuild()
         {
-            p.Controls.Clear();
+            ClearPageMeta(p);
+            ClearControls(p);
             p.Controls.Add(new Label { Text = "存储", ForeColor = T.Text, Font = T.F(16, FontStyle.Bold), AutoSize = true, Location = new Point(0, 0) });
             int y = 42;
             for (int i = 0; i < _p.Disks.Count; i++)
@@ -708,7 +741,8 @@ public class EditDialog : Form
         var p = NewPage("显卡");
         void rebuild()
         {
-            p.Controls.Clear();
+            ClearPageMeta(p);
+            ClearControls(p);
             p.Controls.Add(new Label { Text = "显卡", ForeColor = T.Text, Font = T.F(16, FontStyle.Bold), AutoSize = true, Location = new Point(0, 0) });
             int y = 42;
             for (int i = 0; i < _p.Gpus.Count; i++)
@@ -762,7 +796,8 @@ public class EditDialog : Form
         var p = NewPage("网络");
         void rebuild()
         {
-            p.Controls.Clear();
+            ClearPageMeta(p);
+            ClearControls(p);
             p.Controls.Add(new Label { Text = "网络", ForeColor = T.Text, Font = T.F(16, FontStyle.Bold), AutoSize = true, Location = new Point(0, 0) });
             int y = 42;
             for (int i = 0; i < _p.Nets.Count; i++)
@@ -809,7 +844,8 @@ public class EditDialog : Form
         var p = NewPage("扩展设备");
         void rebuild()
         {
-            p.Controls.Clear();
+            ClearPageMeta(p);
+            ClearControls(p);
             p.Controls.Add(new Label { Text = "扩展设备（NPU / TPU 等）", ForeColor = T.Text, Font = T.F(16, FontStyle.Bold), AutoSize = true, Location = new Point(0, 0) });
             int y = 42;
             for (int i = 0; i < _p.Extras.Count; i++)
@@ -917,7 +953,7 @@ public class EditDialog : Form
     {
         if (_schemeList == null) return;
         _schemeList.SuspendLayout();
-        _schemeList.Controls.Clear();
+        ClearControls(_schemeList);
         int y = 0;
         int pw = _pages.TryGetValue("配置方案", out var pg) ? Math.Max(300, (int)Math.Round(pg.Width / T.Scale)) : PageW;
         string startup = AppSettings.StartupScheme;
@@ -1423,7 +1459,7 @@ public class EditDialog : Form
         if (_addCountLabel != null) _addCountLabel.Text = globalSearch ? $"全局共 {items.Count} 项" : $"共 {items.Count} 项";
         if (_addSearchClear != null) _addSearchClear.Visible = globalSearch;
         _addList.SuspendLayout();
-        _addList.Controls.Clear();
+        ClearControls(_addList);
         int y = 0;
         int pw = _pages.TryGetValue("添加硬件", out var addPage) ? Math.Max(300, (int)Math.Round(addPage.Width / T.Scale)) : PageW;
         foreach (var item in items)
@@ -1511,6 +1547,7 @@ public class EditDialog : Form
         _p.Scenario = LoadScenarios.Custom;
         _p.NormalizeRanges();
         string nav = pr.NavigateTo;
+        if (nav == "CPU") SyncProcessorField();
         if (pr.ReplacesAll)
         {
             // 品牌机整套替换：重建全部页面，避免旧的系统页输入框/闭包覆盖新规格
@@ -1536,7 +1573,7 @@ public class EditDialog : Form
     private void RebuildBody()
     {
         _host.SuspendLayout();
-        _host.Controls.Clear();
+        ClearControls(_host);
         _pages.Clear();
         _fields.Clear();
         _rebuilders.Clear();
@@ -1698,8 +1735,19 @@ public class EditDialog : Form
         }
     }
 
+    private void SyncProcessorField()
+    {
+        if (_processorBox != null && !_processorBox.IsDisposed) _processorBox.Text = _p.Processor ?? "";
+    }
+
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
+        // 取消 / Esc / 右上角关闭：编辑期间控件都是直接改共享的 _p（点“恢复默认”、切主题也会），
+        // 未保存时整体还原到打开编辑窗前的快照，避免主页面与配置数据不一致。
+        if (!Saved)
+        {
+            try { SchemeStore.CopyInto(_p, _original); } catch { }
+        }
         // 记住最后停留的页面（关闭窗口/Cancel 也记住；独立小文件，不污染硬件配置）
         EditorState.Save(_section);
         base.OnFormClosed(e);
@@ -1713,7 +1761,7 @@ public class EditDialog : Form
 
     private void ApplyFields()
     {
-        foreach (var (box, apply) in _fields) apply(box.Text);
+        foreach (var (_, box, apply) in _fields) apply(box.Text);
         _p.NormalizeRanges();
     }
 
@@ -1744,13 +1792,20 @@ public class EditDialog : Form
         _p.GpuDedMin = d.GpuDedMin; _p.GpuDedMax = d.GpuDedMax;
         _p.GpuSharedMin = d.GpuSharedMin; _p.GpuSharedMax = d.GpuSharedMax;
 
-        // 重建页面，让输入框显示新的本机值
-        _host.Controls.Clear();
+        // 重建页面，让输入框显示新的本机值；旧页面的自动计算/输入框元数据全部丢弃
+        ClearControls(_host);
         _pages.Clear();
         _fields.Clear();
+        _autoBoxes.Clear();
+        _autoPairs.Clear();
+        _rebuilders.Clear();
+        _addCatButtons.Clear();
+        _processorBox = null;
+        _p.NormalizeRanges();
         BuildBody();
         UpdateExtrasNav();
-        ShowSection(_pages.ContainsKey(_section) ? _section : "系统");
+        _section = _pages.ContainsKey(_section) ? _section : "系统";
+        ShowSection(_section);
     }
 
     private void ThemeCombo(ComboBox cb)
@@ -1769,6 +1824,12 @@ public class EditDialog : Form
             TextRenderer.DrawText(e.Graphics, txt, cb.Font, e.Bounds, T.Text,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
         };
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        base.Dispose(disposing);
+        if (disposing) _fTitle.Dispose();
     }
 
     private static int ParseInt(string s, int fallback) => int.TryParse(s.Trim(), out var v) ? v : fallback;

@@ -24,11 +24,11 @@ internal sealed class ServerConfigDialog : Form
     private const int WM_SETTINGCHANGE = 0x001A, WM_THEMECHANGED = 0x031A;
 
     private readonly Font _fTitle = T.Make(T.FamCjk, 12);
-    private readonly Font _fHeading = T.F(18, FontStyle.Bold);
-    private readonly Font _fSection = T.F(14, FontStyle.Bold);
-    private readonly Font _fBody = T.F(12);
-    private readonly Font _fBodyBold = T.F(14, FontStyle.Bold);
-    private readonly Font _fSmall = T.F(11);
+    private readonly Font _fHeading = T.Make(T.FamCjk, 18, FontStyle.Bold);
+    private readonly Font _fSection = T.Make(T.FamCjk, 14, FontStyle.Bold);
+    private readonly Font _fBody = T.Make(T.FamCjk, 12);
+    private readonly Font _fBodyBold = T.Make(T.FamCjk, 14, FontStyle.Bold);
+    private readonly Font _fSmall = T.Make(T.FamCjk, 11);
     private readonly Image? _icoApp = MainForm.Res("app-icon");
 
     private readonly List<ChoiceBtn> _memButtons = new();

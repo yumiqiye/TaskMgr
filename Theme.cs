@@ -221,6 +221,17 @@ public static class T
     public static Font Make(string family, float dip, FontStyle style = FontStyle.Regular)
         => new(Pick(family, "Segoe UI"), dip * 0.75f, style, GraphicsUnit.Point);
 
-    // 中文界面（编辑对话框等）默认用雅黑 UI
-    public static Font F(float dip, FontStyle style = FontStyle.Regular) => Make(FamCjk, dip, style);
+    // 中文界面（编辑对话框等）默认用雅黑 UI；按 (字号, 字重) 复用同一个 Font 实例，
+    // 避免频繁重建控件（如搜索过滤/切换主题）时不断 new Font 造成 GDI 字体句柄泄漏。
+    private static readonly Dictionary<(float dip, FontStyle style), Font> FCache = new();
+    public static Font F(float dip, FontStyle style = FontStyle.Regular)
+    {
+        lock (FCache)
+        {
+            if (FCache.TryGetValue((dip, style), out var f)) return f;
+            var nf = Make(FamCjk, dip, style);
+            FCache[(dip, style)] = nf;
+            return nf;
+        }
+    }
 }

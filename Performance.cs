@@ -538,19 +538,19 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
                 }
             case "disk":
                 {
-                    var dk = P.Disks[Math.Clamp(d.Ref, 0, P.Disks.Count - 1)];
+                    var dk = DiskAt(d);
                     arr = MakeHistory(dk.LoadLo / 100.0, dk.LoadHi / 100.0, 0, 1, 1.3);
                     break;
                 }
             case "gpu":
                 {
-                    var g = P.Gpus[Math.Clamp(d.Ref, 0, P.Gpus.Count - 1)];
+                    var g = GpuAt(d);
                     arr = MakeHistory(g.LoadLo / 100.0, g.LoadHi / 100.0, 0, 1, 1.1);
                     break;
                 }
             case "extra":
                 {
-                    var e = P.Extras[Math.Clamp(d.Ref, 0, P.Extras.Count - 1)];
+                    var e = ExtraAt(d);
                     arr = MakeHistory(e.LoadLo / 100.0, e.LoadHi / 100.0, 0, 1, 1.1);
                     break;
                 }
@@ -591,6 +591,9 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
     }
 
     private NetSpec NetAt(Device d) => P.Nets.Count == 0 ? new NetSpec() : P.Nets[Math.Clamp(d.Ref, 0, P.Nets.Count - 1)];
+    private DiskSpec DiskAt(Device d) => P.Disks.Count == 0 ? new DiskSpec() : P.Disks[Math.Clamp(d.Ref, 0, P.Disks.Count - 1)];
+    private GpuSpec GpuAt(Device d) => P.Gpus.Count == 0 ? new GpuSpec() : P.Gpus[Math.Clamp(d.Ref, 0, P.Gpus.Count - 1)];
+    private ExtraSpec ExtraAt(Device d) => P.Extras.Count == 0 ? new ExtraSpec() : P.Extras[Math.Clamp(d.Ref, 0, P.Extras.Count - 1)];
 
     private void Build()
     {
@@ -682,7 +685,7 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
             else if (d.Kind == "disk")
             {
                 // 活动时间 + 读取/写入速度（同一量程归一化，按该磁盘自己的范围）
-                var dk = P.Disks[Math.Clamp(d.Ref, 0, P.Disks.Count - 1)];
+                var dk = DiskAt(d);
                 double scale = DiskScaleKbps(dk);
                 d.Series = new List<float>(MakeHistory(dk.LoadLo / 100.0, dk.LoadHi / 100.0, 0, 1, 1.3));
                 d.Series2 = new List<float>(MakeHistory(dk.ReadLo / scale, dk.ReadHi / scale, 0, 1, 1.25));
@@ -849,7 +852,7 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
             }
             if (d.Kind == "disk")
             {
-                var dk = P.Disks[Math.Clamp(d.Ref, 0, P.Disks.Count - 1)];
+                var dk = DiskAt(d);
                 double scale = DiskScaleKbps(dk);
                 int ri = Math.Min(d.Ref, DiskRead.Length - 1), wi = Math.Min(d.Ref, DiskWrite.Length - 1);
                 d.Series.Add((float)Clamp(DiskLoad[Math.Min(d.Ref, DiskLoad.Length - 1)] / 100.0, 0, 1));
@@ -875,10 +878,10 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
     {
         "cpu" => $"{CpuLoad[Math.Clamp(d.Ref, 0, CpuLoad.Length - 1)]:0}% {CpuGhz[Math.Clamp(d.Ref, 0, CpuGhz.Length - 1)]:0.00} GHz",
         "mem" => $"{MemUsed:0.0}/{P.Mem.TotalGb:0.0} GB ({(P.Mem.TotalGb > 0 ? (int)(MemUsed / P.Mem.TotalGb * 100) : 0)}%)",
-        "disk" => P.Disks[Math.Min(d.Ref, P.Disks.Count - 1)].Type,
+        "disk" => DiskAt(d).Type,
         "net" => NetAt(d).ShortName,
-        "gpu" => P.Gpus[Math.Min(d.Ref, P.Gpus.Count - 1)].Name,
-        "extra" => P.Extras[Math.Min(d.Ref, P.Extras.Count - 1)].Model,
+        "gpu" => GpuAt(d).Name,
+        "extra" => ExtraAt(d).Model,
         _ => ""
     };
 
@@ -1675,7 +1678,7 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
     // 磁盘详情页（按真机 24H2 布局）：活动时间大图 + 磁盘传输速率小图 + 2×2 统计 + 右侧 5 行信息
     private void DrawDiskDetail(Graphics g, Device d, int dx, int right)
     {
-        var disk = P.Disks[Math.Min(d.Ref, P.Disks.Count - 1)];
+        var disk = DiskAt(d);
         double load = DiskLoad[Math.Min(d.Ref, DiskLoad.Length - 1)];
         double resp = DiskResp[Math.Min(d.Ref, DiskResp.Length - 1)];
         double read = DiskRead[Math.Min(d.Ref, DiskRead.Length - 1)];
@@ -1834,7 +1837,7 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
     // GPU 详情页：2x2 引擎图 + 专用/共享显存图 + 三列信息
     private void DrawGpuDetail(Graphics g, Device d, int left, int right)
     {
-        var gpu = P.Gpus[Math.Min(d.Ref, P.Gpus.Count - 1)];
+        var gpu = GpuAt(d);
         int gap = T.P(10.4f);
         int colW = Math.Max(10, (right - left - gap) / 2);
         int c1 = left, c2 = left + colW + gap;
@@ -1992,7 +1995,7 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
 
     private void DrawExtraInfo(Graphics g, Device d)
     {
-        var e = P.Extras[Math.Min(d.Ref, P.Extras.Count - 1)];
+        var e = ExtraAt(d);
         double load = ExtraLoad[Math.Min(d.Ref, ExtraLoad.Length - 1)];
         int c1 = T.P(235), c2 = T.P(291);
         DrawText(g, "利用率", _fLabelL, _fLabelC, T.Sub, c1, T.P(516));
@@ -2346,20 +2349,29 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
                     break;
                 }
             case "mem":
-                sb.AppendLine($"{P.Mem.TotalGb:0.0} GB DDR5 {P.Mem.SpeedMhz} MT/秒");
-                sb.AppendLine($"使用中: {MemUsed:0.0} GB");
-                sb.AppendLine($"可用: {P.Mem.TotalGb - MemUsed:0.0} GB");
-                sb.AppendLine($"已提交: {MemUsed * 0.95:0.0}/{P.Mem.TotalGb + 4.0:0.0} GB");
-                sb.AppendLine($"已缓存: {P.Mem.TotalGb - MemUsed:0.0} GB");
-                sb.AppendLine($"分页缓冲池: {PagedPool:0.0} GB");
-                sb.AppendLine($"非分页缓冲池: {NonPagedPool:0.0} GB");
-                sb.AppendLine($"速度: {P.Mem.SpeedMhz} MT/秒");
-                sb.AppendLine($"已使用的插槽: {P.Mem.SlotsUsed}/{P.Mem.Slots}");
-                sb.AppendLine($"外形规格: {P.Mem.FormFactor}");
-                break;
+                {
+                    GetMemView(out double baseUsed, out double cachedBase, out double compressedBase, out double committedBase, out double commitLimitBase);
+                    baseUsed = Math.Max(0.1, baseUsed);
+                    double factor = MemUsed / baseUsed;
+                    double avail = Math.Max(0, P.Mem.TotalGb - MemUsed - 0.1);
+                    double cached = Math.Max(0, cachedBase * factor);
+                    double compressed = Math.Max(0, compressedBase * factor);
+                    double commit = committedBase * factor;
+                    sb.AppendLine($"{P.Mem.TotalGb:0.0} GB {P.Mem.Type} {P.Mem.SpeedMhz} MT/秒");
+                    sb.AppendLine($"使用中: {MemUsed:0.0} GB ({compressed:0.0} GB)");
+                    sb.AppendLine($"可用: {avail:0.0} GB");
+                    sb.AppendLine($"已提交: {commit:0.0}/{commitLimitBase:0.0} GB");
+                    sb.AppendLine($"已缓存: {cached:0.0} GB");
+                    sb.AppendLine($"分页缓冲池: {PoolText(PagedPool)}");
+                    sb.AppendLine($"非分页缓冲池: {PoolText(NonPagedPool)}");
+                    sb.AppendLine($"速度: {P.Mem.SpeedMhz} MT/秒");
+                    sb.AppendLine($"已使用的插槽: {P.Mem.SlotsUsed}/{P.Mem.Slots}");
+                    sb.AppendLine($"外形规格: {P.Mem.FormFactor}");
+                    break;
+                }
             case "disk":
                 sb.AppendLine(d.Model);
-                var dsk = P.Disks[Math.Min(d.Ref, P.Disks.Count - 1)];
+                var dsk = DiskAt(d);
                 sb.AppendLine($"活动时间: {DiskLoad[Math.Min(d.Ref, DiskLoad.Length - 1)]:0}%");
                 sb.AppendLine($"平均响应时间: {RespText(DiskResp[Math.Min(d.Ref, DiskResp.Length - 1)])}");
                 sb.AppendLine($"读取速度: {SpeedText(DiskRead[Math.Min(d.Ref, DiskRead.Length - 1)])}");
@@ -2371,14 +2383,14 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
                 sb.AppendLine($"类型: {dsk.Type}");
                 break;
             case "gpu":
-                sb.AppendLine(P.Gpus[Math.Min(d.Ref, P.Gpus.Count - 1)].Name);
+                sb.AppendLine(GpuAt(d).Name);
                 sb.AppendLine($"利用率: {GpuLoad[Math.Min(d.Ref, GpuLoad.Length - 1)]:0}%");
                 sb.AppendLine($"温度: {GpuTemp[Math.Min(d.Ref, GpuTemp.Length - 1)]} °C");
                 sb.AppendLine($"专用 GPU 内存: {GpuDed[Math.Min(d.Ref, GpuDed.Length - 1)]:0.0} GB");
                 sb.AppendLine($"共享 GPU 内存: {GpuShared[Math.Min(d.Ref, GpuShared.Length - 1)]:0.0} GB");
                 break;
             case "extra":
-                sb.AppendLine($"{d.Title}  {P.Extras[Math.Min(d.Ref, P.Extras.Count - 1)].Name}");
+                sb.AppendLine($"{d.Title}  {ExtraAt(d).Name}");
                 sb.AppendLine($"利用率: {ExtraLoad[Math.Min(d.Ref, ExtraLoad.Length - 1)]:0}%");
                 break;
             case "net":

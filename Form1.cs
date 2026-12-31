@@ -37,6 +37,7 @@ public class MainForm : Form
     private int _lastTitleDownTicks;
     private Point _lastTitleDownScreen;
     private bool _lastDark;
+    private bool _editorOpen;
 
     private const int MOD_ALT = 1, MOD_CONTROL = 2, MOD_SHIFT = 4, WM_HOTKEY = 0x0312;
     private const int WM_GETMINMAXINFO = 0x0024;
@@ -473,8 +474,8 @@ public class MainForm : Form
         _fRun = T.Make(T.FamCjk, 12);
         _fRail = T.Make(T.FamCjk, 12);
         _fHeader = T.Make(T.FamCjk, 14);
-        _fGlyph = T.F(10, FontStyle.Bold);
-        _fDots = T.F(14, FontStyle.Bold);
+        _fGlyph = T.Make(T.FamCjk, 10, FontStyle.Bold);
+        _fDots = T.Make(T.FamCjk, 14, FontStyle.Bold);
     }
 
     protected override void OnDpiChanged(DpiChangedEventArgs e)
@@ -511,6 +512,9 @@ public class MainForm : Form
 
     private void ShowEditor()
     {
+        // 全局热键（Ctrl+Alt+M）在模态编辑窗打开期间仍会送到主窗口，防止叠开第二个编辑窗
+        if (_editorOpen) return;
+        _editorOpen = true;
         float prevScale = T.Scale;
         try
         {
@@ -520,11 +524,14 @@ public class MainForm : Form
             {
                 _p.NormalizeRanges();
                 ProfileStore.Save(_p);
-                _page.Reload();
             }
+            // 取消/关闭时 _p 已在 OnFormClosed 里还原；编辑期间可能因切主题触发了 Reload（主页面曾按临时数据重建），
+            // 这里统一按最终 _p 重新 Reload，保证主页面设备列表与配置一致。
+            _page.Reload();
         }
         finally
         {
+            _editorOpen = false;
             T.Init(prevScale);
             if (_restoreUi)
             {

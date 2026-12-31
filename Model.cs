@@ -299,17 +299,16 @@ public class Profile
         Scenario = LoadScenarios.Normalize(Scenario);
         // ---- CPU：支持多颗，旧配置的全局 CPU 范围迁移进第一颗 ----
         if (Cpus == null) Cpus = new();
+        Cpus = Cpus.Where(c => c != null).ToList();
         if (Cpus.Count == 0) Cpus.Add(Cpu ?? new CpuSpec());
         if (Cpu == null) Cpu = Cpus[0];
-        Cpus = Cpus.Where(c => c != null).ToList();
-        if (Cpus.Count == 0) Cpus.Add(Cpu);
         Cpu = Cpus[0];
         if (CpuLoadMax < CpuLoadMin) (CpuLoadMin, CpuLoadMax) = (CpuLoadMax, CpuLoadMin);
         if (CpuGhzMax < CpuGhzMin) (CpuGhzMin, CpuGhzMax) = (CpuGhzMax, CpuGhzMin);
         foreach (var c in Cpus)
         {
-            c.Cores = Math.Max(1, c.Cores);
             c.Threads = Math.Clamp(c.Threads, 1, 1024);
+            c.Cores = Math.Clamp(c.Cores, 1, c.Threads);
             c.BaseGhz = Nz(c.BaseGhz, 3.5);
             c.CurGhz = Nz(c.CurGhz, c.BaseGhz * 1.35);
             c.LoadMin ??= CpuLoadMin; c.LoadMax ??= CpuLoadMax;
@@ -330,9 +329,21 @@ public class Profile
         if (double.IsNaN(Mem.UsedGb)) Mem.UsedGb = AutoCalc.MemUsed(this);
         if (double.IsNaN(Mem.CommittedGb)) Mem.CommittedGb = AutoCalc.MemCommitted(this);
         if (double.IsNaN(Mem.CommitLimitGb)) Mem.CommitLimitGb = AutoCalc.MemCommitLimit(this);
+        Mem.UsedGb = Nz(Mem.UsedGb, AutoCalc.MemUsed(this));
+        Mem.CachedGb = Nz(Mem.CachedGb, AutoCalc.MemCached(this));
+        Mem.CompressedGb = Nz(Mem.CompressedGb, AutoCalc.MemCompressed(this));
+        Mem.CommittedGb = Nz(Mem.CommittedGb, AutoCalc.MemCommitted(this));
+        Mem.CommitLimitGb = Nz(Mem.CommitLimitGb, AutoCalc.MemCommitLimit(this));
+        Mem.CachedGb = Math.Clamp(Mem.CachedGb, 0, Mem.TotalGb);
+        Mem.CompressedGb = Math.Clamp(Mem.CompressedGb, 0, Math.Max(0, Mem.CachedGb));
+        Mem.CommittedGb = Math.Max(0, Mem.CommittedGb);
+        Mem.CommitLimitGb = Math.Max(0, Mem.CommitLimitGb);
 
-        // ---- 磁盘：每块磁盘独立范围 ----
+        // ---- 磁盘：每块磁盘独立范围；列表为空时补一块默认磁盘，保证所有页面都有可显示的数据 ----
         if (Disks == null) Disks = new();
+        Disks = Disks.Where(d => d != null).ToList();
+        if (Disks.Count == 0)
+            Disks.Add(new DiskSpec { Index = 0, Model = "未知磁盘", Letters = "C:", Type = "SSD (NVMe)", CapacityGb = 512, FormattedGb = 512, IsSystem = true, HasPageFile = true });
         if (DiskReadMax < DiskReadMin) (DiskReadMin, DiskReadMax) = (DiskReadMax, DiskReadMin);
         if (DiskWriteMax < DiskWriteMin) (DiskWriteMin, DiskWriteMax) = (DiskWriteMax, DiskWriteMin);
         DiskReadMin = Math.Max(0, DiskReadMin); DiskReadMax = Math.Max(0, DiskReadMax);
@@ -344,6 +355,7 @@ public class Profile
             if (string.IsNullOrWhiteSpace(d.Type)) d.Type = "HDD";
             d.CapacityGb = Nz(d.CapacityGb, 512); if (d.CapacityGb <= 0) d.CapacityGb = 512;
             if (double.IsNaN(d.FormattedGb) || d.FormattedGb <= 0) d.FormattedGb = d.CapacityGb;
+            d.FormattedGb = Math.Min(d.FormattedGb, d.CapacityGb);
             var dl = AutoCalc.DiskRange(d); var dr = AutoCalc.DiskRespRange(d);
             var dread = AutoCalc.DiskReadRange(d); var dwrite = AutoCalc.DiskWriteRange(d);
             d.LoadMin ??= dl.lo; d.LoadMax ??= dl.hi;
@@ -389,7 +401,7 @@ public class Profile
             if (double.IsNaN(MemUsedMax)) MemUsedMax = mr.hi;
         }
         if (MemUsedMax < MemUsedMin) (MemUsedMin, MemUsedMax) = (MemUsedMax, MemUsedMin);
-        MemUsedMin = Math.Max(0, MemUsedMin); MemUsedMax = Math.Max(MemUsedMin, MemUsedMax);
+        MemUsedMin = Math.Clamp(MemUsedMin, 0, Mem.TotalGb); MemUsedMax = Math.Clamp(MemUsedMax, MemUsedMin, Mem.TotalGb);
         double memMid = (MemUsedMin + MemUsedMax) / 2;
         if (memMid > 0) Mem.UsedGb = Math.Round(memMid, 1);
         if (PagedPoolMax < PagedPoolMin) (PagedPoolMin, PagedPoolMax) = (PagedPoolMax, PagedPoolMin);
@@ -397,9 +409,12 @@ public class Profile
         PagedPoolMin = Math.Max(0, PagedPoolMin); PagedPoolMax = Math.Max(0, PagedPoolMax);
         NonPagedPoolMin = Math.Max(0, NonPagedPoolMin); NonPagedPoolMax = Math.Max(0, NonPagedPoolMax);
         if (Nets == null) Nets = new();
+        Nets = Nets.Where(n => n != null).ToList();
         if (Gpus == null) Gpus = new();
+        Gpus = Gpus.Where(g => g != null).ToList();
         if (Gpus.Count == 0) Gpus.Add(new GpuSpec());
         if (Extras == null) Extras = new();
+        Extras = Extras.Where(e => e != null).ToList();
         for (int i = 0; i < Gpus.Count; i++)
         {
             var g = Gpus[i];
@@ -470,6 +485,8 @@ public static class ProfileStore
             }
         }
         catch { }
+        // 现有 profile.json 无法读取/解析时，先留一份 profile.bak，再按本机硬件重建，避免直接覆盖用户配置
+        try { if (File.Exists(FilePath)) File.Copy(FilePath, Path.Combine(Dir, "profile.bak"), true); } catch { }
         var def = HardwareDetect.Detect();
         def.NormalizeRanges();
         Save(def);
@@ -650,13 +667,20 @@ internal static class SchemeStore
                 var list = JsonSerializer.Deserialize<List<ConfigScheme>>(File.ReadAllText(FilePath), Opt);
                 if (list != null)
                 {
-                    list = list.Where(s => s != null && !string.IsNullOrWhiteSpace(s.Name)).ToList();
+                    // 逐项归一化：单个方案损坏时只跳过该方案，不连累其他正常方案，也避免后续保存把整份 schemes.json 清空
+                    var good = new List<ConfigScheme>();
                     foreach (var s in list)
                     {
-                        if (s.Profile == null) s.Profile = new Profile();
-                        s.Profile.NormalizeRanges();
+                        if (s == null || string.IsNullOrWhiteSpace(s.Name)) continue;
+                        try
+                        {
+                            if (s.Profile == null) s.Profile = new Profile();
+                            s.Profile.NormalizeRanges();
+                            good.Add(s);
+                        }
+                        catch { }
                     }
-                    return list;
+                    return good;
                 }
             }
         }

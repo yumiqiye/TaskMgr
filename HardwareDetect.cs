@@ -55,8 +55,16 @@ $r | ConvertTo-Json -Depth 6 -Compress
                 StandardOutputEncoding = Encoding.UTF8,
             };
             using var proc = Process.Start(psi)!;
-            string output = proc.StandardOutput.ReadToEnd();
-            if (!proc.WaitForExit(15000)) { try { proc.Kill(); } catch { } return p; }
+            // 异步读完 stdout/stderr 再等退出，避免 WMI/PowerShell 卡住时同步 ReadToEnd 永久阻塞 UI 线程
+            var outTask = proc.StandardOutput.ReadToEndAsync();
+            var errTask = proc.StandardError.ReadToEndAsync();
+            if (!proc.WaitForExit(15000))
+            {
+                try { proc.Kill(true); proc.WaitForExit(1000); } catch { }
+                return p;
+            }
+            string output = outTask.GetAwaiter().GetResult();
+            _ = errTask.Exception;
             if (string.IsNullOrWhiteSpace(output)) return p;
             int start = output.IndexOf('{');
             if (start < 0) return p;
