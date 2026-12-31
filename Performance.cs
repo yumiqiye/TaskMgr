@@ -449,18 +449,27 @@ public class PerfPage : Control
     // 窗口缩放 / 尺寸变化后重新计算滚动位置
     public void Relayout()
     {
-        _detailScroll = ClampDetailScroll(_detailScroll);
+        _detailScroll = SnapDetailScroll(ClampDetailScroll(_detailScroll));
         if (Devices.Count > 0) EnsureVisible(Selected);
         Invalidate();
     }
 
     private float MaxDetailScrollDip()
     {
-        float viewDip = Height / Math.Max(0.01f, T.Scale);
-        return Math.Max(0f, _detailContentHDip - viewDip);
+        // 以物理像素取整，保证滚到底时内容落在整像素上，避免文字被半像素平移导致发糊
+        int maxPx = Math.Max(0, T.P(_detailContentHDip) - Height);
+        return maxPx / Math.Max(0.01f, T.Scale);
     }
 
     private float ClampDetailScroll(float v) => Math.Max(0f, Math.Min(v, MaxDetailScrollDip()));
+
+    private float SnapDetailScroll(float dip)
+    {
+        float s = Math.Max(0.01f, T.Scale);
+        return (float)Math.Round(dip * s) / s;
+    }
+
+    private int DetailScrollPx() => (int)Math.Round(T.Q(_detailScroll));
 
     private bool DetailScrollBar(out int trackTop, out int trackH, out int thumbH, out float maxScroll)
     {
@@ -486,7 +495,7 @@ public class PerfPage : Control
 
     private void ScrollDetailBy(float deltaDip)
     {
-        float next = ClampDetailScroll(_detailScroll + deltaDip);
+        float next = SnapDetailScroll(ClampDetailScroll(_detailScroll + deltaDip));
         if (Math.Abs(next - _detailScroll) < 0.01f) return;
         _detailScroll = next;
         Invalidate();
@@ -919,14 +928,15 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
         {
             for (int pass = 0; pass < 2; pass++)
             {
+                int scrollPx = DetailScrollPx();
                 var state = g.Save();
-                g.TranslateTransform(0, -T.Q(_detailScroll));
+                if (scrollPx != 0) g.TranslateTransform(0, -scrollPx);
                 DrawDetail(g, Devices[Selected]);
                 g.Restore(state);
                 float clamped = ClampDetailScroll(_detailScroll);
                 if (Math.Abs(clamped - _detailScroll) < 0.01f) break;
                 // 窗口变宽/变高后内容不再需要滚动：夹紧滚动值并重绘详情区，避免正文整体上移留白
-                _detailScroll = clamped;
+                _detailScroll = SnapDetailScroll(clamped);
                 if (pass == 0)
                 {
                     using var bg = new SolidBrush(T.Bg);
@@ -2115,7 +2125,7 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
                 return;
             }
             float frac = Math.Clamp((e.Y - _dragDetailOffset - trackTop) / (float)(trackH - thumbH), 0f, 1f);
-            _detailScroll = ClampDetailScroll(frac * maxScroll);
+            _detailScroll = SnapDetailScroll(ClampDetailScroll(frac * maxScroll));
             Cursor = Cursors.Default;
             Invalidate();
             return;
@@ -2150,7 +2160,7 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
                 else if (trackH > thumbH)
                 {
                     float frac = Math.Clamp((e.Y - trackTop - thumbH / 2f) / (float)(trackH - thumbH), 0f, 1f);
-                    _detailScroll = ClampDetailScroll(frac * maxScroll);
+                    _detailScroll = SnapDetailScroll(ClampDetailScroll(frac * maxScroll));
                     Invalidate();
                 }
                 return;
@@ -2194,7 +2204,7 @@ private float[] MakeHistory(double a, double b, double lo, double hi, double agi
 
     // ---------------- 图表右键菜单 / 复制 ----------------
     private Rectangle ChartRect =>
-        new(T.P(DetailX), (int)Math.Round(T.P(ChartTop) - T.Q(_detailScroll)),
+        new(T.P(DetailX), T.P(ChartTop) - DetailScrollPx(),
             ChartRight - T.P(DetailX), T.P(ChartBottom) - T.P(ChartTop));
 
     protected override void OnMouseUp(MouseEventArgs e)
