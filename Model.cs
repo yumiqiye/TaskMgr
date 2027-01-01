@@ -567,6 +567,18 @@ public static class AppSettings
         public int LastCpuView { get; set; } = 0;
         public string LastPage { get; set; } = "perf";
         public long LastExitUtcTicks { get; set; } = 0;
+        public string DefaultStartPage { get; set; } = "proc";
+        public string UpdateSpeed { get; set; } = "normal";
+        public bool AlwaysOnTop { get; set; } = false;
+        public bool MinimizeOnUse { get; set; } = false;
+        public bool HideWhenMinimized { get; set; } = false;
+        public bool ShowFullAccountName { get; set; } = false;
+        public bool ShowHistory { get; set; } = false;
+        public bool ShowEcoModeConfirm { get; set; } = true;
+        public bool DumpAbortOnLowMemory { get; set; } = false;
+        public bool DumpCaptureHypervisor { get; set; } = false;
+        public bool DumpCaptureNonEssential { get; set; } = false;
+        public bool DumpCaptureUserPages { get; set; } = false;
     }
 
     private static bool _loaded;
@@ -599,8 +611,28 @@ public static class AppSettings
         if (_d.WindowScale < 0.5 || _d.WindowScale > 8) _d.WindowScale = 0;
         _d.LastDevice ??= "";
         if (_d.LastCpuView < 0 || _d.LastCpuView > 7) _d.LastCpuView = 0;
-        if (_d.LastPage != "proc") _d.LastPage = "perf";
+        _d.LastPage = NormalizePage(_d.LastPage);
         if (_d.LastExitUtcTicks < 0) _d.LastExitUtcTicks = 0;
+        _d.DefaultStartPage = NormalizeStartPage(_d.DefaultStartPage);
+        _d.UpdateSpeed = NormalizeSpeed(_d.UpdateSpeed);
+    }
+
+    private static string NormalizePage(string? page)
+    {
+        page = (page ?? "").Trim().ToLowerInvariant();
+        return page is "proc" or "perf" or "hist" or "startup" or "users" or "details" or "services" or "settings" ? page : "perf";
+    }
+
+    private static string NormalizeStartPage(string? page)
+    {
+        page = (page ?? "").Trim().ToLowerInvariant();
+        return page is "proc" or "perf" or "hist" or "startup" or "users" or "details" or "services" ? page : "proc";
+    }
+
+    private static string NormalizeSpeed(string? speed)
+    {
+        speed = (speed ?? "").Trim().ToLowerInvariant();
+        return speed is "high" or "normal" or "low" or "paused" ? speed : "normal";
     }
 
     public static string ThemeMode
@@ -641,8 +673,80 @@ public static class AppSettings
 
     public static string LastPage
     {
-        get { EnsureLoaded(); return _d.LastPage == "proc" ? "proc" : "perf"; }
-        set { EnsureLoaded(); _d.LastPage = value == "proc" ? "proc" : "perf"; }
+        get { EnsureLoaded(); return _d.LastPage; }
+        set { EnsureLoaded(); _d.LastPage = NormalizePage(value); }
+    }
+
+    public static string DefaultStartPage
+    {
+        get { EnsureLoaded(); return _d.DefaultStartPage; }
+        set { EnsureLoaded(); _d.DefaultStartPage = NormalizeStartPage(value); }
+    }
+
+    public static string UpdateSpeed
+    {
+        get { EnsureLoaded(); return _d.UpdateSpeed; }
+        set { EnsureLoaded(); _d.UpdateSpeed = NormalizeSpeed(value); }
+    }
+
+    public static bool AlwaysOnTop
+    {
+        get { EnsureLoaded(); return _d.AlwaysOnTop; }
+        set { EnsureLoaded(); _d.AlwaysOnTop = value; }
+    }
+
+    public static bool MinimizeOnUse
+    {
+        get { EnsureLoaded(); return _d.MinimizeOnUse; }
+        set { EnsureLoaded(); _d.MinimizeOnUse = value; }
+    }
+
+    public static bool HideWhenMinimized
+    {
+        get { EnsureLoaded(); return _d.HideWhenMinimized; }
+        set { EnsureLoaded(); _d.HideWhenMinimized = value; }
+    }
+
+    public static bool ShowFullAccountName
+    {
+        get { EnsureLoaded(); return _d.ShowFullAccountName; }
+        set { EnsureLoaded(); _d.ShowFullAccountName = value; }
+    }
+
+    public static bool ShowHistory
+    {
+        get { EnsureLoaded(); return _d.ShowHistory; }
+        set { EnsureLoaded(); _d.ShowHistory = value; }
+    }
+
+    public static bool ShowEcoModeConfirm
+    {
+        get { EnsureLoaded(); return _d.ShowEcoModeConfirm; }
+        set { EnsureLoaded(); _d.ShowEcoModeConfirm = value; }
+    }
+
+    public static bool DumpAbortOnLowMemory
+    {
+        get { EnsureLoaded(); return _d.DumpAbortOnLowMemory; }
+        set { EnsureLoaded(); _d.DumpAbortOnLowMemory = value; }
+    }
+
+    public static bool DumpCaptureHypervisor
+    {
+        get { EnsureLoaded(); return _d.DumpCaptureHypervisor; }
+        set { EnsureLoaded(); _d.DumpCaptureHypervisor = value; }
+    }
+
+    public static bool DumpCaptureNonEssential
+    {
+        get { EnsureLoaded(); return _d.DumpCaptureNonEssential; }
+        set { EnsureLoaded(); _d.DumpCaptureNonEssential = value; }
+    }
+
+    public static bool DumpCaptureUserPages
+    {
+        get { EnsureLoaded(); return _d.DumpCaptureUserPages; }
+        set { EnsureLoaded(); _d.DumpCaptureUserPages = value; }
     }
 
     // 上次正常退出时的 UTC 时间戳（仅用于续接正常运行时间，不参与配置导出）
