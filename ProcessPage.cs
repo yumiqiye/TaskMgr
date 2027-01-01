@@ -1630,9 +1630,9 @@ public sealed class BsodForm : Form
     {
         // 参照旧版蓝屏 1605×901 官方截图比例：:( 约占画面高 17%，正文约 3.6%，进度约 4.0%，小字约 1.9%
         float s = Math.Max(0.55f, Math.Min(Height / 1080f, Width / 1920f * 1.05f));
-        _fFace = MakePx("Segoe UI Light", 180f * s, FontStyle.Regular);
+        _fFace = MakePx("Segoe UI", 205f * s, FontStyle.Regular);
         _fMsg = MakePx("Microsoft YaHei UI", 38.5f * s, FontStyle.Regular);
-        _fProg = MakePx("Microsoft YaHei UI", 44f * s, FontStyle.Regular);
+        _fProg = MakePx("Microsoft YaHei UI", 37.5f * s, FontStyle.Regular);
         _fSmall = MakePx("Microsoft YaHei UI", 18f * s, FontStyle.Regular);
     }
 
@@ -1742,12 +1742,13 @@ public sealed class BsodForm : Form
         typo.FormatFlags |= StringFormatFlags.NoWrap;
 
         float left = Width * 0.107f;
+        float textLeft = left + Width * 0.002f;
 
-        // 悲伤表情 :( 左上角，占画面高度约 1/6
-        g.DrawString(":(", fFace, white, left, Height * 0.112f, typo);
+        // 悲伤表情 :( 左上角，占画面高度约 1/6（Segoe UI 常规字重，与真机一致）
+        g.DrawString(":(", fFace, white, left - Width * 0.0078f, Height * 0.1015f, typo);
 
         // 主提示（两行，与真机中文版断行一致）
-        float msgY = Height * 0.365f;
+        float msgY = Height * 0.374f;
         float msgStep = Height * 0.0535f;
         string[] msgLines =
         {
@@ -1755,17 +1756,17 @@ public sealed class BsodForm : Form
             "错误信息，然后为你重新启动。"
         };
         for (int i = 0; i < msgLines.Length; i++)
-            g.DrawString(msgLines[i], fMsg, white, left, msgY + i * msgStep, typo);
+            g.DrawString(msgLines[i], fMsg, white, textLeft, msgY + i * msgStep, typo);
 
         // 进度百分比
         string prog = $"{(int)_progress}% 完成";
-        g.DrawString(prog, fProg, white, left, Height * 0.565f, typo);
+        g.DrawString(prog, fProg, white, textLeft, Height * 0.566f, typo);
 
         // 二维码 + 小字说明
         float qrSize = Height * 0.115f;
         float qx = left, qy = Height * 0.652f;
         DrawQr(g, qx, qy, qrSize);
-        float tx = qx + qrSize + qrSize * 0.14f;
+        float tx = qx + qrSize + qrSize * 0.10f;
         float ty = Height * 0.648f;
         float lineH = Height * 0.030f;
         string[] lines =
