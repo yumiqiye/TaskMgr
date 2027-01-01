@@ -23,7 +23,7 @@ public static class T
     // 浅色（默认），具体色值由 ApplyTheme 统一维护
     public static Color Bg, Card, Rail, RailLine, HeaderLine, Text, Sub, TileBorder, HeaderSep, TileSel;
     public static Color ThumbBorder, Grid, Fill, LineCol, Accent, Pill, FieldLine, Save, InputBg, HoverRow;
-    public static Color WindowBorder, MenuBg, MenuBorder, MenuSep, MenuHover, MenuDisabled, MenuShortcut, ScrollThumb;
+    public static Color WindowBorder, MenuBg, MenuBorder, MenuSep, MenuHover, MenuPressed, MenuDisabled, MenuShortcut, ScrollThumb;
     static T() => ApplyTheme("light");
 
     // 逆向自 C:\Windows\System32\taskmgr.exe（10.0.29698）：
@@ -98,12 +98,15 @@ public static class T
             InputBg = Color.FromArgb(255, 255, 255);
             HoverRow = Color.FromArgb(245, 247, 249);
             WindowBorder = Color.FromArgb(210, 210, 210);
+            // WinUI 3 MenuFlyout 令牌（Common_themeresources_any / MenuFlyout_themeresources）
+            // 菜单底色为桌面亚克力浅色近似；边框/分隔线 #0F000000、悬停 #09000000、按下 #06000000 合成到菜单底色
             MenuBg = Color.FromArgb(249, 249, 249);
-            MenuBorder = Color.FromArgb(224, 224, 224);
-            MenuSep = Color.FromArgb(229, 229, 229);
+            MenuBorder = Color.FromArgb(234, 234, 234);
+            MenuSep = Color.FromArgb(234, 234, 234);
             MenuHover = Color.FromArgb(240, 240, 240);
-            MenuDisabled = Color.FromArgb(165, 165, 165);
-            MenuShortcut = Color.FromArgb(70, 70, 70);
+            MenuPressed = Color.FromArgb(243, 243, 243);
+            MenuDisabled = Color.FromArgb(159, 159, 159);
+            MenuShortcut = Color.FromArgb(95, 95, 95);
             ScrollThumb = Color.FromArgb(150, 150, 150);
         }
         else
@@ -130,12 +133,13 @@ public static class T
             InputBg = Color.FromArgb(48, 48, 48);
             HoverRow = Color.FromArgb(58, 58, 58);
             WindowBorder = Color.FromArgb(58, 58, 58);
-            MenuBg = Color.FromArgb(43, 43, 43);
-            MenuBorder = Color.FromArgb(70, 70, 70);
-            MenuSep = Color.FromArgb(66, 66, 66);
-            MenuHover = Color.FromArgb(58, 58, 58);
-            MenuDisabled = Color.FromArgb(125, 125, 125);
-            MenuShortcut = Color.FromArgb(190, 190, 190);
+            MenuBg = Color.FromArgb(44, 44, 44);
+            MenuBorder = Color.FromArgb(35, 35, 35);
+            MenuSep = Color.FromArgb(61, 61, 61);
+            MenuHover = Color.FromArgb(56, 56, 56);
+            MenuPressed = Color.FromArgb(51, 51, 51);
+            MenuDisabled = Color.FromArgb(120, 120, 120);
+            MenuShortcut = Color.FromArgb(207, 207, 207);
             ScrollThumb = Color.FromArgb(108, 108, 108);
         }
         return oldDark != Dark;
