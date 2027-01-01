@@ -13,44 +13,48 @@ internal sealed class AppHistoryPage : TaskTablePage
     protected override int DefaultSortCol => 1;
     protected override bool DefaultSortAsc => false;
     protected override float HeaderHDip => 40f;
-    protected override float RowHDip => 32f;
+    protected override float RowHDip => 28f;
     protected override float IconLeftDip => 16f;
     protected override float TextLeftDip => 40f;
-    protected override bool StretchColumns => true;
+    protected override bool StretchColumns => false;
 
     public AppHistoryPage(Profile p) : base(p) { }
 
+    // 真机 taskmgr.exe 应用历史记录表定义（8 列，宽度取自列定义表）
     protected override void BuildColumns()
     {
-        Cols.Add(new TableColumn { Title = "名称", Width = 260f });
-        Cols.Add(new TableColumn { Title = "CPU 时间", Width = 110f, Right = true, Numeric = true });
-        Cols.Add(new TableColumn { Title = "网络", Width = 110f, Right = true, Numeric = true });
-        Cols.Add(new TableColumn { Title = "计量的网络", Width = 120f, Right = true, Numeric = true });
-        Cols.Add(new TableColumn { Title = "磁贴更新", Width = 100f, Right = true, Numeric = true });
+        Cols.Add(new TableColumn { Title = "名称", Width = 198f });
+        Cols.Add(new TableColumn { Title = "CPU 时间", Width = 107f, Right = true, Numeric = true });
+        Cols.Add(new TableColumn { Title = "网络", Width = 107f, Right = true, Numeric = true });
+        Cols.Add(new TableColumn { Title = "按流量计费的网络", Width = 107f, Right = true, Numeric = true });
+        Cols.Add(new TableColumn { Title = "通知", Width = 107f, Right = true, Numeric = true });
+        Cols.Add(new TableColumn { Title = "不按流量计费的网络", Width = 160f, Right = true, Numeric = true });
+        Cols.Add(new TableColumn { Title = "下载", Width = 125f, Right = true, Numeric = true });
+        Cols.Add(new TableColumn { Title = "上载", Width = 125f, Right = true, Numeric = true });
     }
 
     protected override void BuildRows()
     {
         Rows.Clear();
-        Add("Microsoft Edge", "edge", "", Color.Empty, "12:48:31", "1.24 GB", "842 MB", "0 MB");
-        Add("Steam", "steam", "", Color.Empty, "1:06:52", "2.86 GB", "2.12 GB", "0 MB");
-        Add("微信", "wechat", "", Color.Empty, "0:24:18", "286 MB", "196 MB", "0 MB");
-        Add("Xbox", "xbox", "", Color.Empty, "0:42:10", "912 MB", "620 MB", "42 MB");
-        Add("Microsoft Store", "store", "", Color.Empty, "0:03:12", "48.6 MB", "12.4 MB", "6.2 MB");
-        Add("文件资源管理器", "explorer", "", Color.Empty, "0:18:44", "0 KB", "0 KB", "0 MB");
-        Add("任务管理器", "taskmgr", "", Color.Empty, "0:05:11", "0 KB", "0 KB", "0 MB");
-        Add("照片", "photos", "", Color.Empty, "0:02:05", "0 KB", "0 KB", "18.4 MB");
-        Add("设置", "settings", "", Color.Empty, "0:00:47", "0 KB", "0 KB", "0 MB");
-        Add("记事本", "notepad", "", Color.Empty, "0:01:36", "0 KB", "0 KB", "0 MB");
-        Add("Windows Terminal", "terminal", "", Color.Empty, "0:00:22", "0 KB", "0 KB", "0 MB");
-        Add("计算器", "calc", "", Color.Empty, "0:00:08", "0 KB", "0 KB", "0 MB");
-        Add("时钟", "clock", "", Color.Empty, "0:00:03", "0 KB", "0 KB", "0 MB");
-        Add("画图", "paint", "", Color.Empty, "0:00:00", "0 KB", "0 KB", "0 MB");
+        Add("Microsoft Edge", "edge", "", Color.Empty, "12:48:31", "1.24 GB", "842 MB", "0", "1.24 GB", "1.08 GB", "162 MB");
+        Add("Steam", "steam", "", Color.Empty, "1:06:52", "2.86 GB", "2.12 GB", "2", "740 MB", "2.58 GB", "284 MB");
+        Add("微信", "wechat", "", Color.Empty, "0:24:18", "286 MB", "196 MB", "0", "90 MB", "212 MB", "74 MB");
+        Add("Xbox", "xbox", "", Color.Empty, "0:42:10", "912 MB", "620 MB", "4", "292 MB", "860 MB", "52 MB");
+        Add("Microsoft Store", "store", "", Color.Empty, "0:03:12", "48.6 MB", "12.4 MB", "0", "36.2 MB", "44.1 MB", "4.5 MB");
+        Add("文件资源管理器", "explorer", "", Color.Empty, "0:18:44", "0 KB", "0 KB", "0", "0 KB", "0 KB", "0 KB");
+        Add("任务管理器", "taskmgr", "", Color.Empty, "0:05:11", "0 KB", "0 KB", "0", "0 KB", "0 KB", "0 KB");
+        Add("照片", "photos", "", Color.Empty, "0:02:05", "0 KB", "0 KB", "0", "0 KB", "0 KB", "0 KB");
+        Add("设置", "settings", "", Color.Empty, "0:00:47", "0 KB", "0 KB", "0", "0 KB", "0 KB", "0 KB");
+        Add("记事本", "notepad", "", Color.Empty, "0:01:36", "0 KB", "0 KB", "0", "0 KB", "0 KB", "0 KB");
+        Add("Windows Terminal", "terminal", "", Color.Empty, "0:00:22", "0 KB", "0 KB", "0", "0 KB", "0 KB", "0 KB");
+        Add("计算器", "calc", "", Color.Empty, "0:00:08", "0 KB", "0 KB", "0", "0 KB", "0 KB", "0 KB");
+        Add("时钟", "clock", "", Color.Empty, "0:00:03", "0 KB", "0 KB", "0", "0 KB", "0 KB", "0 KB");
+        Add("画图", "paint", "", Color.Empty, "0:00:00", "0 KB", "0 KB", "0", "0 KB", "0 KB", "0 KB");
     }
 
-    private void Add(string name, string iconKey, string glyph, Color color, string cpu, string net, string metered, string tile)
+    private void Add(string name, string iconKey, string glyph, Color color, string cpu, string net, string metered, string notif, string unmetered, string down, string up)
     {
-        Rows.Add(new TableRow { Cells = new[] { name, cpu, net, metered, tile }, IconKey = iconKey, Glyph = glyph, IconColor = color });
+        Rows.Add(new TableRow { Cells = new[] { name, cpu, net, metered, notif, unmetered, down, up }, IconKey = iconKey, Glyph = glyph, IconColor = color });
     }
 
     public void OpenSelected() { }
@@ -82,10 +86,10 @@ internal sealed class StartupAppsPage : TaskTablePage
     }
 
     protected override float HeaderHDip => 40f;
-    protected override float RowHDip => 36f;
+    protected override float RowHDip => 28f;
     protected override float IconLeftDip => 16f;
     protected override float TextLeftDip => 40f;
-    protected override bool StretchColumns => true;
+    protected override bool StretchColumns => false;
     protected override int DefaultSortCol => 0;
     protected override bool DefaultSortAsc => true;
 
@@ -94,12 +98,13 @@ internal sealed class StartupAppsPage : TaskTablePage
     public bool CanEnableSelected => Selected?.Tag is StartupInfo si && !si.Enabled;
     public bool CanDisableSelected => Selected?.Tag is StartupInfo si && si.Enabled;
 
+    // 真机 Startup 列定义前 4 个默认可见列：名称 215 / 发布者 150 / 状态 100 / 启动影响 100
     protected override void BuildColumns()
     {
-        Cols.Add(new TableColumn { Title = "名称", Width = 250f });
-        Cols.Add(new TableColumn { Title = "发布者", Width = 250f });
-        Cols.Add(new TableColumn { Title = "状态", Width = 90f });
-        Cols.Add(new TableColumn { Title = "启动影响", Width = 90f });
+        Cols.Add(new TableColumn { Title = "名称", Width = 215f });
+        Cols.Add(new TableColumn { Title = "发布者", Width = 150f });
+        Cols.Add(new TableColumn { Title = "状态", Width = 100f });
+        Cols.Add(new TableColumn { Title = "启动影响", Width = 100f });
     }
 
     protected override void BuildRows()
@@ -213,10 +218,10 @@ internal sealed class UsersPage : TaskTablePage
 
     protected override bool Expandable => true;
     protected override float HeaderHDip => 40f;
-    protected override float RowHDip => 32f;
+    protected override float RowHDip => 28f;
     protected override float IconLeftDip => 37f;
     protected override float TextLeftDip => 61f;
-    protected override bool StretchColumns => true;
+    protected override bool StretchColumns => false;
     protected override int DefaultSortCol => 0;
     protected override bool DefaultSortAsc => true;
 
@@ -224,15 +229,17 @@ internal sealed class UsersPage : TaskTablePage
 
     public bool CanDisconnect => Selected?.Tag is UserInfo u && u.Connected;
 
+    // 真机 Users 默认可见 8 列：用户 215 / 状态 120 / CPU 73 / 内存 73 / 磁盘 73 / 网络 73 / GPU 73 / GPU 引擎 100
     protected override void BuildColumns()
     {
-        Cols.Add(new TableColumn { Title = "用户", Width = 230f });
-        Cols.Add(new TableColumn { Title = "状态", Width = 100f });
-        Cols.Add(new TableColumn { Title = "CPU", Width = 88f, Right = true, Numeric = true });
-        Cols.Add(new TableColumn { Title = "内存", Width = 110f, Right = true, Numeric = true });
-        Cols.Add(new TableColumn { Title = "磁盘", Width = 100f, Right = true, Numeric = true });
-        Cols.Add(new TableColumn { Title = "网络", Width = 100f, Right = true, Numeric = true });
-        Cols.Add(new TableColumn { Title = "GPU", Width = 80f, Right = true, Numeric = true });
+        Cols.Add(new TableColumn { Title = "用户", Width = 215f });
+        Cols.Add(new TableColumn { Title = "状态", Width = 120f });
+        Cols.Add(new TableColumn { Title = "CPU", Width = 73f, Right = true, Numeric = true });
+        Cols.Add(new TableColumn { Title = "内存", Width = 73f, Right = true, Numeric = true });
+        Cols.Add(new TableColumn { Title = "磁盘", Width = 73f, Right = true, Numeric = true });
+        Cols.Add(new TableColumn { Title = "网络", Width = 73f, Right = true, Numeric = true });
+        Cols.Add(new TableColumn { Title = "GPU", Width = 73f, Right = true, Numeric = true });
+        Cols.Add(new TableColumn { Title = "GPU 引擎", Width = 100f });
     }
 
     protected override void BuildRows()
@@ -248,26 +255,26 @@ internal sealed class UsersPage : TaskTablePage
         var active = new UserInfo { Name = user, Connected = true };
         var row = new TableRow
         {
-            Cells = new[] { user, "正在运行", "6%", "6.4 GB", "0.2 MB/秒", "1.2 Mbps", "12%" },
+            Cells = new[] { user, "正在运行", "6%", "6.4 GB", "0.2 MB/秒", "1.2 Mbps", "12%", "GPU 0 - 3D" },
             IconKey = "user", IconColor = Color.FromArgb(0, 120, 212), Tag = active
         };
         active.Row = row;
         row.Children = active.Children;
-        active.Children.Add(new TableRow { Cells = new[] { "Microsoft Edge (17)", "", "3.1%", "1.8 GB", "0 MB/秒", "0.8 Mbps", "5%" }, IconKey = "edge", Indent = 1 });
-        active.Children.Add(new TableRow { Cells = new[] { "Doubao", "", "1.4%", "620 MB", "0.1 MB/秒", "0.2 Mbps", "1%" }, IconKey = "doubao", Glyph = "", IconColor = Color.FromArgb(0, 120, 212), Indent = 1 });
-        active.Children.Add(new TableRow { Cells = new[] { "Steam", "", "0.3%", "482 MB", "0.4 MB/秒", "0.1 Mbps", "0%" }, IconKey = "steam", Indent = 1 });
-        active.Children.Add(new TableRow { Cells = new[] { "微信", "", "0.4%", "356 MB", "0 MB/秒", "0 Mbps", "0%" }, IconKey = "wechat", Indent = 1 });
-        active.Children.Add(new TableRow { Cells = new[] { "文件资源管理器", "", "0.2%", "214 MB", "0 MB/秒", "0 Mbps", "0.1%" }, IconKey = "explorer", Indent = 1 });
-        active.Children.Add(new TableRow { Cells = new[] { "任务管理器", "", "1.2%", "86 MB", "0 MB/秒", "0 Mbps", "0.2%" }, IconKey = "taskmgr", Indent = 1 });
-        active.Children.Add(new TableRow { Cells = new[] { "Windows Terminal", "", "0%", "42 MB", "0 MB/秒", "0 Mbps", "0%" }, IconKey = "terminal", Indent = 1 });
-        active.Children.Add(new TableRow { Cells = new[] { "桌面窗口管理器", "", "0.6%", "210 MB", "0 MB/秒", "0 Mbps", "3%" }, IconKey = "generic", Glyph = "", IconColor = Color.FromArgb(0, 120, 212), Indent = 1 });
+        active.Children.Add(new TableRow { Cells = new[] { "Microsoft Edge (17)", "", "3.1%", "1.8 GB", "0 MB/秒", "0.8 Mbps", "5%", "GPU 0 - 3D" }, IconKey = "edge", Indent = 1 });
+        active.Children.Add(new TableRow { Cells = new[] { "Doubao", "", "1.4%", "620 MB", "0.1 MB/秒", "0.2 Mbps", "1%", "GPU 0 - 3D" }, IconKey = "doubao", Glyph = "", IconColor = Color.FromArgb(0, 120, 212), Indent = 1 });
+        active.Children.Add(new TableRow { Cells = new[] { "Steam", "", "0.3%", "482 MB", "0.4 MB/秒", "0.1 Mbps", "0%", "GPU 0 - 3D" }, IconKey = "steam", Indent = 1 });
+        active.Children.Add(new TableRow { Cells = new[] { "微信", "", "0.4%", "356 MB", "0 MB/秒", "0 Mbps", "0%", "GPU 0 - 3D" }, IconKey = "wechat", Indent = 1 });
+        active.Children.Add(new TableRow { Cells = new[] { "文件资源管理器", "", "0.2%", "214 MB", "0 MB/秒", "0 Mbps", "0.1%", "GPU 0 - 3D" }, IconKey = "explorer", Indent = 1 });
+        active.Children.Add(new TableRow { Cells = new[] { "任务管理器", "", "1.2%", "86 MB", "0 MB/秒", "0 Mbps", "0.2%", "GPU 0 - 3D" }, IconKey = "taskmgr", Indent = 1 });
+        active.Children.Add(new TableRow { Cells = new[] { "Windows Terminal", "", "0%", "42 MB", "0 MB/秒", "0 Mbps", "0%", "GPU 0 - 3D" }, IconKey = "terminal", Indent = 1 });
+        active.Children.Add(new TableRow { Cells = new[] { "桌面窗口管理器", "", "0.6%", "210 MB", "0 MB/秒", "0 Mbps", "3%", "GPU 0 - 3D" }, IconKey = "generic", Glyph = "", IconColor = Color.FromArgb(0, 120, 212), Indent = 1 });
         row.Expanded = false;
         Rows.Add(row);
 
         var adm = new UserInfo { Name = "Administrator", Connected = false };
         var r2 = new TableRow
         {
-            Cells = new[] { "Administrator", "已断开连接", "0%", "0 MB", "0 MB/秒", "0 Mbps", "0%" },
+            Cells = new[] { "Administrator", "已断开连接", "0%", "0 MB", "0 MB/秒", "0 Mbps", "0%", "" },
             IconKey = "user", IconColor = Color.FromArgb(140, 140, 140), Tag = adm
         };
         adm.Row = r2;
@@ -279,7 +286,7 @@ internal sealed class UsersPage : TaskTablePage
         if (Selected?.Tag is not UserInfo u || !u.Connected) return;
         u.Connected = false;
         u.Row.Cells[1] = "已断开连接";
-        u.Row.Cells[2] = "0%"; u.Row.Cells[3] = "0 MB"; u.Row.Cells[4] = "0 MB/秒"; u.Row.Cells[5] = "0 Mbps"; u.Row.Cells[6] = "0%";
+        u.Row.Cells[2] = "0%"; u.Row.Cells[3] = "0 MB"; u.Row.Cells[4] = "0 MB/秒"; u.Row.Cells[5] = "0 Mbps"; u.Row.Cells[6] = "0%"; u.Row.Cells[7] = "";
         if (u.Children.Count > 0)
         {
             u.Row.Expanded = false;
@@ -290,6 +297,7 @@ internal sealed class UsersPage : TaskTablePage
                 if (c.Cells.Length > 4) c.Cells[4] = "0 MB/秒";
                 if (c.Cells.Length > 5) c.Cells[5] = "0 Mbps";
                 if (c.Cells.Length > 6) c.Cells[6] = "0%";
+                if (c.Cells.Length > 7) c.Cells[7] = "";
             }
         }
         RefreshSortedView();
@@ -343,8 +351,8 @@ internal sealed class DetailsPage : TaskTablePage
     private int _tickCount;
 
     protected override bool ShowIcons => false;
-    protected override float HeaderHDip => 38f;
-    protected override float RowHDip => 26f;
+    protected override float HeaderHDip => 40f;
+    protected override float RowHDip => 28f;
     protected override bool AllowHorizontalScroll => true;
     protected override float TextLeftDip => 14f;
     protected override int DefaultSortCol => 0;
@@ -352,28 +360,17 @@ internal sealed class DetailsPage : TaskTablePage
 
     public DetailsPage(Profile p) : base(p) { }
 
+    // 真机 TableSetting.Tables[0]：默认可见 8 列，位索引 [0,2,3,4,7,13,36,39]，列宽取自 ColumnWidths_IsolationWithNpu
     protected override void BuildColumns()
     {
-        Cols.Add(new TableColumn { Title = "名称", Width = 235f });
-        Cols.Add(new TableColumn { Title = "PID", Width = 68f, Right = true, Numeric = true });
-        Cols.Add(new TableColumn { Title = "状态", Width = 80f });
-        Cols.Add(new TableColumn { Title = "用户名", Width = 140f });
-        Cols.Add(new TableColumn { Title = "CPU", Width = 68f, Right = true, Numeric = true });
-        Cols.Add(new TableColumn { Title = "内存 (活动工作集)", Width = 140f, Right = true, Numeric = true });
-        Cols.Add(new TableColumn { Title = "内存 (提交大小)", Width = 140f, Right = true, Numeric = true });
-        Cols.Add(new TableColumn { Title = "基本优先级", Width = 96f });
-        Cols.Add(new TableColumn { Title = "句柄", Width = 66f, Right = true, Numeric = true });
-        Cols.Add(new TableColumn { Title = "线程", Width = 62f, Right = true, Numeric = true });
-        Cols.Add(new TableColumn { Title = "模块", Width = 62f, Right = true, Numeric = true });
-        Cols.Add(new TableColumn { Title = "平台", Width = 64f });
-        Cols.Add(new TableColumn { Title = "会话 ID", Width = 68f, Right = true, Numeric = true });
-        Cols.Add(new TableColumn { Title = "GPU", Width = 60f, Right = true, Numeric = true });
-        Cols.Add(new TableColumn { Title = "GPU 引擎", Width = 110f });
-        Cols.Add(new TableColumn { Title = "图形操作", Width = 84f, Right = true, Numeric = true });
-        Cols.Add(new TableColumn { Title = "专用 GPU 内存", Width = 120f, Right = true, Numeric = true });
-        Cols.Add(new TableColumn { Title = "共享 GPU 内存", Width = 120f, Right = true, Numeric = true });
-        Cols.Add(new TableColumn { Title = "NPU", Width = 62f, Right = true, Numeric = true });
-        Cols.Add(new TableColumn { Title = "NPU 引擎", Width = 100f });
+        Cols.Add(new TableColumn { Title = "名称", Width = 144f });
+        Cols.Add(new TableColumn { Title = "PID", Width = 49f, Right = true, Numeric = true });
+        Cols.Add(new TableColumn { Title = "状态", Width = 766f });
+        Cols.Add(new TableColumn { Title = "用户名", Width = 80f });
+        Cols.Add(new TableColumn { Title = "CPU", Width = 40f, Right = true, Numeric = true });
+        Cols.Add(new TableColumn { Title = "工作集增量(内存)", Width = 49f, Right = true, Numeric = true });
+        Cols.Add(new TableColumn { Title = "平台", Width = 60f });
+        Cols.Add(new TableColumn { Title = "UAC 虚拟化", Width = 80f });
     }
 
     protected override void BuildRows()
@@ -470,6 +467,7 @@ internal sealed class DetailsPage : TaskTablePage
     private static string[] BuildCells(ProcDetail pd)
     {
         static string Pct(double v) => v < 0.05 ? "0%" : v < 10 ? v.ToString("0.0", CultureInfo.InvariantCulture) + "%" : Math.Round(v).ToString(CultureInfo.InvariantCulture) + "%";
+        double deltaK = Math.Max(0, Math.Round(pd.WorkingK * 0.006 / 4) * 4);
         return new[]
         {
             pd.Name,
@@ -477,21 +475,9 @@ internal sealed class DetailsPage : TaskTablePage
             "正在运行",
             pd.User,
             Pct(pd.Cpu),
-            Math.Round(pd.WorkingK).ToString("N0", CultureInfo.InvariantCulture) + " K",
-            Math.Round(pd.CommitK).ToString("N0", CultureInfo.InvariantCulture) + " K",
-            pd.Priority,
-            pd.Handles.ToString("N0", CultureInfo.InvariantCulture),
-            pd.Threads.ToString(CultureInfo.InvariantCulture),
-            pd.Modules.ToString(CultureInfo.InvariantCulture),
+            deltaK.ToString("N0", CultureInfo.InvariantCulture) + " K",
             pd.Platform,
-            pd.Session.ToString(CultureInfo.InvariantCulture),
-            Pct(pd.Gpu),
-            pd.GpuEngine,
-            pd.GpuOps <= 0 ? "0" : Math.Round(pd.GpuOps).ToString(CultureInfo.InvariantCulture),
-            Math.Round(pd.DedicatedK).ToString("N0", CultureInfo.InvariantCulture) + " K",
-            Math.Round(pd.SharedK).ToString("N0", CultureInfo.InvariantCulture) + " K",
-            Pct(pd.Npu),
-            pd.NpuEngine
+            "已禁用"
         };
     }
 
@@ -564,7 +550,7 @@ internal sealed class DetailsPage : TaskTablePage
         {
             new() { Text = "结束任务", Enabled = !pd.Critical, OnClick = EndSelected },
             new() { Text = "结束进程树", Enabled = !pd.Critical, OnClick = EndSelected },
-            new() { Text = "重新启动", Enabled = !pd.Critical, OnClick = RestartSelected },
+            new() { Text = "重启任务", Enabled = !pd.Critical, OnClick = RestartSelected },
             ChartMenuItem.Sep(),
             new() { Text = "属性", OnClick = ShowPropertiesSelected }
         };
@@ -586,8 +572,8 @@ internal sealed class ServicesPage : TaskTablePage
     private readonly Random _rnd = new(8801);
 
     protected override bool ShowIcons => false;
-    protected override float HeaderHDip => 38f;
-    protected override float RowHDip => 30f;
+    protected override float HeaderHDip => 40f;
+    protected override float RowHDip => 28f;
     protected override float TextLeftDip => 14f;
     protected override bool StretchColumns => true;
     protected override int DefaultSortCol => 0;
@@ -600,13 +586,14 @@ internal sealed class ServicesPage : TaskTablePage
     public bool CanRestart => Selected?.Tag is ServiceInfo si && si.Running;
     public bool CanSeeDetails => Selected?.Tag is ServiceInfo si && si.Running && si.Pid > 0;
 
+    // 真机 settings.json TableSetting.Tables[1]：名称 180 / PID 49 / 描述 860 / 状态 100 / 组 100
     protected override void BuildColumns()
     {
-        Cols.Add(new TableColumn { Title = "名称", Width = 170f });
-        Cols.Add(new TableColumn { Title = "PID", Width = 70f, Right = true, Numeric = true });
-        Cols.Add(new TableColumn { Title = "描述", Width = 390f });
+        Cols.Add(new TableColumn { Title = "名称", Width = 180f });
+        Cols.Add(new TableColumn { Title = "PID", Width = 49f, Right = true, Numeric = true });
+        Cols.Add(new TableColumn { Title = "描述", Width = 860f });
         Cols.Add(new TableColumn { Title = "状态", Width = 100f });
-        Cols.Add(new TableColumn { Title = "组", Width = 230f });
+        Cols.Add(new TableColumn { Title = "组", Width = 100f });
     }
 
     protected override void BuildRows()
@@ -760,7 +747,7 @@ internal sealed class ServicesPage : TaskTablePage
         {
             new() { Text = "启动", Enabled = !si.Running, OnClick = StartSelected },
             new() { Text = "停止", Enabled = si.Running, OnClick = StopSelected },
-            new() { Text = "重新启动", Enabled = si.Running, OnClick = RestartSelected },
+            new() { Text = "重启", Enabled = si.Running, OnClick = RestartSelected },
             ChartMenuItem.Sep(),
             new() { Text = "转到详细信息", Enabled = si.Running && si.Pid > 0, OnClick = GotoDetails },
             new() { Text = "打开服务", OnClick = OpenServicesConsole },

@@ -1315,6 +1315,7 @@ public class MainForm : Form
         if (_activeNav == navIndex) return;
         var next = PageForNav(navIndex);
         if (next == null) return;
+        if (navIndex != 8) _settingsPage?.CancelDialog();
         _activeNav = navIndex;
         foreach (var pg in AllPages()) if (pg != null) pg.Visible = pg == next;
         next.BringToFront();

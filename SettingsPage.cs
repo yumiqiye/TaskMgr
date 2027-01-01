@@ -45,6 +45,7 @@ internal sealed class SettingsPage : Control
     private float _dragOffset;
     private string _hoverKey = "";
     private string _flash = "";
+    private bool _resetDlg;
 
     private const float TitleBlockDip = 59f; // 6 top + 28 line + 25 bottom
     private const float CardRadius = 4f;
@@ -94,6 +95,14 @@ internal sealed class SettingsPage : Control
     public void RefreshTheme()
     {
         BackColor = T.Dark ? Color.FromArgb(25, 25, 25) : Color.White;
+        Invalidate();
+    }
+
+    internal void CancelDialog()
+    {
+        if (!_resetDlg) return;
+        _resetDlg = false;
+        _hoverKey = "";
         Invalidate();
     }
 
@@ -191,10 +200,12 @@ internal sealed class SettingsPage : Control
         }, "了解详细信息");
         y += GroupGap;
 
+        Header("重置设置");
         Card("action", "reset", "重置设置", "将所有设置重置为默认设置", "\uE777");
         y += GroupGap;
 
-        Card("action", "feedback", "反馈", "通过反馈中心发送有关任务管理器的反馈", "\uE939");
+        Header("反馈");
+        Card("action", "feedback", "反馈", "发送反馈", "\uE939");
         y += 83f;
         _contentH = y;
         _maxScroll = Math.Max(0f, _contentH - ViewHDip);
@@ -238,6 +249,53 @@ internal sealed class SettingsPage : Control
         g.Restore(st);
 
         DrawScrollbar(g, topPx);
+        if (_resetDlg) DrawResetDialog(g);
+    }
+
+    private RectangleF ResetDialogRectDip()
+    {
+        float w = Math.Min(548f, Math.Max(260f, WidthDip - 48f));
+        float h = 236f;
+        return new RectangleF((WidthDip - w) / 2f, Math.Max(16f, (HeightDip - h) / 2f), w, h);
+    }
+
+    private (RectangleF primary, RectangleF cancel) ResetButtonsDip(RectangleF dlg)
+    {
+        float pw = 96f, cw = 84f, bh = 32f;
+        float by = dlg.Bottom - 24f - bh;
+        var primary = new RectangleF(dlg.Right - 24f - pw, by, pw, bh);
+        var cancel = new RectangleF(primary.Left - 8f - cw, by, cw, bh);
+        return (primary, cancel);
+    }
+
+    private void DrawResetDialog(Graphics g)
+    {
+        using (var dim = new SolidBrush(Color.FromArgb(96, 0, 0, 0)))
+            g.FillRectangle(dim, 0, 0, Width, Height);
+
+        var d = ResetDialogRectDip();
+        var dr = new RectangleF(T.P(d.X), T.P(d.Y), T.P(d.Width), T.P(d.Height));
+        Color bg = T.Dark ? Color.FromArgb(43, 43, 43) : Color.FromArgb(249, 249, 249);
+        Color bd = T.Dark ? Color.FromArgb(72, 72, 72) : Color.FromArgb(224, 224, 224);
+        UiKit.FillRound(g, dr, T.Q(8f), bg);
+        UiKit.StrokeRound(g, new RectangleF(dr.X + T.Q(0.5f), dr.Y + T.Q(0.5f), dr.Width - T.Q(1f), dr.Height - T.Q(1f)), T.Q(8f), bd, 1f);
+
+        float tx = d.X + 24f, tw = d.Width - 48f;
+        var tr = new RectangleF(T.P(tx), T.P(d.Y + 24f), T.P(tw), T.P(34f));
+        UiKit.DrawMixed(g, "是否要将所有设置重置为默认设置?", FTitle, FTitle, T.Text, tr, StringAlignment.Near);
+        var br = new RectangleF(T.P(tx), T.P(d.Y + 66f), T.P(tw), T.P(56f));
+        UiKit.DrawMixed(g, "此操作会将所有设置重置为默认值。是否要继续？", FRowLat, FRowCjk, T.Text, br, StringAlignment.Near);
+
+        var (pd, cd) = ResetButtonsDip(d);
+        var pr = new RectangleF(T.P(pd.X), T.P(pd.Y), T.P(pd.Width), T.P(pd.Height));
+        var cr = new RectangleF(T.P(cd.X), T.P(cd.Y), T.P(cd.Width), T.P(cd.Height));
+        Color pFill = _hoverKey == "dlg:reset" ? T.Dark ? Color.FromArgb(88, 150, 205) : Color.FromArgb(0, 103, 192) : T.Accent;
+        UiKit.FillRound(g, pr, T.Q(4f), pFill);
+        var pt = new RectangleF(pr.X, pr.Y, pr.Width, pr.Height);
+        UiKit.DrawMixed(g, "重置", FComboLat, FComboCjk, Color.White, pt, StringAlignment.Center);
+        if (_hoverKey == "dlg:cancel")
+            UiKit.FillRound(g, cr, T.Q(4f), T.Dark ? Color.FromArgb(58, 58, 58) : Color.FromArgb(240, 240, 240));
+        UiKit.DrawMixed(g, "取消", FComboLat, FComboCjk, T.Text, cr, StringAlignment.Center);
     }
 
     private void DrawGroupHeader(Graphics g, Item it, float yTop)
@@ -505,7 +563,6 @@ internal sealed class SettingsPage : Control
         Host?.ApplyRuntimeSettings();
         BackColor = T.Dark ? Color.FromArgb(25, 25, 25) : Color.White;
         Invalidate();
-        Flash("重置完毕");
     }
 
     private Item? ItemAt(float yd)
@@ -519,6 +576,14 @@ internal sealed class SettingsPage : Control
     {
         float xd = p.X / Math.Max(0.01f, T.Scale);
         float yd = p.Y / Math.Max(0.01f, T.Scale) - TitleBlockDip + _scroll;
+        if (_resetDlg)
+        {
+            float ydRaw = p.Y / Math.Max(0.01f, T.Scale);
+            var (pd, cd) = ResetButtonsDip(ResetDialogRectDip());
+            if (xd >= pd.X && xd <= pd.Right && ydRaw >= pd.Y && ydRaw <= pd.Bottom) return "dlg:reset";
+            if (xd >= cd.X && xd <= cd.Right && ydRaw >= cd.Y && ydRaw <= cd.Bottom) return "dlg:cancel";
+            return "";
+        }
         foreach (var it in _items)
         {
             if (yd < it.Y || yd >= it.Y + it.H) continue;
@@ -565,6 +630,13 @@ internal sealed class SettingsPage : Control
             Invalidate();
             return;
         }
+        if (_resetDlg)
+        {
+            Cursor = Cursors.Default;
+            string dh = HitKey(e.Location);
+            if (dh != _hoverKey) { _hoverKey = dh; Invalidate(); }
+            return;
+        }
         int edge = EdgeAt(e);
         if (edge != 0 && Host != null)
         {
@@ -599,6 +671,13 @@ internal sealed class SettingsPage : Control
         if (e.Button == MouseButtons.Right) return;
         if (e.Button != MouseButtons.Left) return;
         Focus();
+        if (_resetDlg)
+        {
+            string dh = HitKey(e.Location);
+            if (dh == "dlg:reset") { _resetDlg = false; _hoverKey = ""; DoReset(); }
+            else if (dh == "dlg:cancel") { _resetDlg = false; _hoverKey = ""; Invalidate(); }
+            return;
+        }
         int edge = EdgeAt(e);
         if (edge != 0 && Host != null) { Host.BeginManualResize(edge); return; }
 
@@ -649,7 +728,12 @@ internal sealed class SettingsPage : Control
         }
         if (it.Kind == "action")
         {
-            if (it.Key == "reset") DoReset();
+            if (it.Key == "reset")
+            {
+                _resetDlg = true;
+                _hoverKey = "";
+                Invalidate();
+            }
             else if (it.Key == "feedback") Flash("已打开反馈中心");
         }
     }
@@ -673,6 +757,7 @@ internal sealed class SettingsPage : Control
     protected override void OnMouseWheel(MouseEventArgs e)
     {
         base.OnMouseWheel(e);
+        if (_resetDlg) return;
         _scroll = Math.Clamp(_scroll - Math.Sign(e.Delta) * 72f, 0f, _maxScroll);
         Invalidate();
     }
@@ -680,6 +765,12 @@ internal sealed class SettingsPage : Control
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
+        if (_resetDlg)
+        {
+            if (e.KeyCode == Keys.Escape) { _resetDlg = false; _hoverKey = ""; Invalidate(); e.Handled = true; }
+            else if (e.KeyCode == Keys.Enter) { _resetDlg = false; _hoverKey = ""; DoReset(); e.Handled = true; }
+            return;
+        }
         float page = Math.Max(40f, ViewHDip - CheckRowH);
         switch (e.KeyCode)
         {
