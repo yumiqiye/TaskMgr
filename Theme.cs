@@ -98,9 +98,9 @@ public static class T
             InputBg = Color.FromArgb(255, 255, 255);
             HoverRow = Color.FromArgb(245, 247, 249);
             WindowBorder = Color.FromArgb(210, 210, 210);
-            MenuBg = Color.FromArgb(255, 255, 255);
-            MenuBorder = Color.FromArgb(215, 215, 215);
-            MenuSep = Color.FromArgb(235, 235, 235);
+            MenuBg = Color.FromArgb(249, 249, 249);
+            MenuBorder = Color.FromArgb(224, 224, 224);
+            MenuSep = Color.FromArgb(229, 229, 229);
             MenuHover = Color.FromArgb(240, 240, 240);
             MenuDisabled = Color.FromArgb(165, 165, 165);
             MenuShortcut = Color.FromArgb(70, 70, 70);

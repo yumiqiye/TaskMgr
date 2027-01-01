@@ -12,6 +12,7 @@ namespace TaskMgr;
 internal sealed class ChartMenuItem
 {
     public string Text = "";
+    public string Glyph = "";
     public char HotKey;
     public string Shortcut = "";
     public bool Enabled = true;
@@ -32,8 +33,10 @@ internal sealed class ChartPopupMenu : Form
     private int _hover = -1;
     private int _pressed = -1;
     private readonly List<Rectangle> _rects = new();
-    private Font _font = null!, _fontShort = null!, _fontIcon = null!;
-    private int _itemH, _pad, _iconW, _arrowW, _minW, _txtX;
+    private Font _fontLat = null!, _fontCjk = null!, _fontShort = null!, _fontIcon = null!;
+    private int _itemH, _pad, _iconW, _arrowW, _minW, _txtPadLeft;
+    private bool _hasLeading;
+    private const float MenuRadiusDip = 8f;
     private bool _closing;
     private bool _fontsDisposed;
     private const TextFormatFlags TextFlags = TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix;
@@ -61,21 +64,18 @@ internal sealed class ChartPopupMenu : Form
         KeyPreview = true;
         AutoScaleMode = AutoScaleMode.None;
 
-        _font = T.Make(T.FamCjk, 14);
-        _fontShort = T.Make(T.FamCjk, 14);
-        _fontIcon = T.Make("Segoe Fluent Icons", 11);
-        if (_fontIcon.Name != "Segoe Fluent Icons")
-        {
-            _fontIcon.Dispose();
-            _fontIcon = T.Make("Segoe MDL2 Assets", 11);
-        }
+        _fontLat = T.Make(T.FamLatin, 14);
+        _fontCjk = T.Make(T.FamCjk, 14);
+        _fontShort = T.Make(T.FamLatin, 14);
+        _fontIcon = T.Make(UiKit.GlyphFamily(), 11);
 
         _pad = T.P(4);
         _itemH = T.P(32);
-        _iconW = T.P(28);
-        _arrowW = T.P(26);
-        _minW = T.P(206);
-        _txtX = _pad + _iconW;
+        _hasLeading = _items.Any(it => !it.Separator && (it.Checked || !string.IsNullOrEmpty(it.Glyph)));
+        _iconW = _hasLeading ? T.P(24) : 0;
+        _arrowW = T.P(24);
+        _minW = T.P(160);
+        _txtPadLeft = T.P(8); // 菜单项内边距 8 + 菜单外框 4 = 12 DIP，贴近 WinUI MenuFlyout
 
         using var g = Graphics.FromHwnd(IntPtr.Zero);
         int w = _minW, y = _pad;
@@ -90,11 +90,11 @@ internal sealed class ChartPopupMenu : Form
             var r = new Rectangle(0, y, 1, _itemH);
             _rects.Add(r);
             y += _itemH;
-            int need = _txtX + TextRenderer.MeasureText(g, it.Text, _font, new Size(2048, 2048), TextFlags).Width;
-            int right = _pad + _arrowW + T.P(14);
+            int need = _pad + _txtPadLeft + _iconW + MeasureMixed(g, it.Text, _fontLat, _fontCjk);
             if (it.Sub != null) need += T.P(10) + _arrowW;
-            else if (it.Shortcut.Length > 0) need += T.P(24) + TextRenderer.MeasureText(g, it.Shortcut, _fontShort, new Size(2048, 2048), TextFlags).Width + T.P(12);
-            w = Math.Max(w, need + right);
+            else if (it.Shortcut.Length > 0) need += T.P(24) + TextRenderer.MeasureText(g, it.Shortcut, _fontShort, new Size(2048, 2048), TextFlags).Width;
+            need += _pad + _txtPadLeft;
+            w = Math.Max(w, need);
         }
         int h = y + _pad;
         ClientSize = new Size(w, h);
@@ -102,6 +102,49 @@ internal sealed class ChartPopupMenu : Form
         {
             var r = _rects[i];
             _rects[i] = new Rectangle(_pad, r.Y, w - _pad * 2, r.Height);
+        }
+    }
+
+    private static List<(string s, Font f)> SplitRuns(string text, Font lat, Font cjk)
+    {
+        var runs = new List<(string s, Font f)>();
+        int i = 0;
+        while (i < text.Length)
+        {
+            bool isCjk = text[i] >= 0x2E80;
+            int j = i + 1;
+            while (j < text.Length && (text[j] >= 0x2E80) == isCjk) j++;
+            runs.Add((text.Substring(i, j - i), isCjk ? cjk : lat));
+            i = j;
+        }
+        return runs;
+    }
+
+    private static int MeasureMixed(Graphics g, string text, Font lat, Font cjk)
+    {
+        if (string.IsNullOrEmpty(text)) return 0;
+        int w = 0;
+        foreach (var run in SplitRuns(text, lat, cjk))
+            w += TextRenderer.MeasureText(g, run.s, run.f, new Size(4096, 4096), TextFlags).Width;
+        return w;
+    }
+
+    private static void DrawMixedGdi(Graphics g, string text, Font lat, Font cjk, Rectangle rect, Color color, TextFormatFlags align)
+    {
+        if (string.IsNullOrEmpty(text)) return;
+        var runs = SplitRuns(text, lat, cjk);
+        int total = 0;
+        foreach (var run in runs)
+            total += TextRenderer.MeasureText(g, run.s, run.f, new Size(4096, 4096), TextFlags).Width;
+        int x = align == TextFormatFlags.Right ? rect.Right - total
+              : align == TextFormatFlags.HorizontalCenter ? rect.X + (rect.Width - total) / 2
+              : rect.X;
+        foreach (var run in runs)
+        {
+            int rw = TextRenderer.MeasureText(g, run.s, run.f, new Size(4096, 4096), TextFlags).Width;
+            var rr = new Rectangle(x, rect.Y, rw + 1, rect.Height);
+            TextRenderer.DrawText(g, run.s, run.f, rr, color, TextFlags | TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
+            x += rw;
         }
     }
 
@@ -126,7 +169,7 @@ internal sealed class ChartPopupMenu : Form
         if (disposing && !_fontsDisposed)
         {
             _fontsDisposed = true;
-            _font.Dispose(); _fontShort.Dispose(); _fontIcon.Dispose();
+            _fontLat.Dispose(); _fontCjk.Dispose(); _fontShort.Dispose(); _fontIcon.Dispose();
         }
     }
 
@@ -138,7 +181,7 @@ internal sealed class ChartPopupMenu : Form
         g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
         g.Clear(T.MenuBg);
         // 1px 外边框（圆角）
-        using (var path = RoundPath(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), T.Q(8)))
+        using (var path = RoundPath(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), T.Q(MenuRadiusDip)))
         using (var pen = new Pen(T.MenuBorder, 1f))
             g.DrawPath(pen, path);
 
@@ -149,7 +192,7 @@ internal sealed class ChartPopupMenu : Form
             if (it.Separator)
             {
                 using var sep = new Pen(T.MenuSep, 1f);
-                g.DrawLine(sep, r.X + T.P(4), r.Y + r.Height / 2, r.Right - T.P(4), r.Y + r.Height / 2);
+                g.DrawLine(sep, r.X + T.P(8), r.Y + r.Height / 2, r.Right - T.P(8), r.Y + r.Height / 2);
                 continue;
             }
             bool hot = (i == _hover || i == _childOwner) && it.Enabled;
@@ -160,38 +203,42 @@ internal sealed class ChartPopupMenu : Form
                 g.FillPath(br, bp);
             }
             var fg = it.Enabled ? T.Text : T.MenuDisabled;
-            // 选中标记：单选圆点 / 复选 ✓
             int cy = r.Y + r.Height / 2;
-            if (it.Checked)
+            // 选中标记：单选圆点 / 复选 ✓，位置与 WinUI MenuFlyout 图标列一致
+            if (_hasLeading)
             {
-                if (it.Radio)
+                float leadCx = r.X + _txtPadLeft + _iconW / 2f;
+                if (it.Radio && it.Checked)
                 {
                     float d = T.Q(6.4f);
-                    float cx = r.X + T.P(4) + _iconW / 2f - d / 2f;
                     using var br = new SolidBrush(fg);
-                    g.FillEllipse(br, cx, cy - d / 2f, d, d);
+                    g.FillEllipse(br, leadCx - d / 2f, cy - d / 2f, d, d);
                 }
-                else
+                else if (it.Checked)
                 {
-                    var ir = new Rectangle(r.X + _pad, r.Y, _iconW - T.P(4), r.Height);
-                    TextRenderer.DrawText(g, "\uE73E", _fontIcon, ir, fg,
-                        TextFlags | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                    UiKit.DrawGlyph(g, "\uE73E", leadCx / T.Scale, cy / T.Scale, 11f, fg);
+                }
+                else if (!string.IsNullOrEmpty(it.Glyph))
+                {
+                    UiKit.DrawGlyph(g, it.Glyph, leadCx / T.Scale, cy / T.Scale, 12f, fg);
                 }
             }
-            // 文本：用 GDI 在整行矩形内垂直居中，避免 GDI+ 点坐标 + LineAlignment 在 125%/150% 缩放下偏移
-            int textRight = r.Right - (it.Sub != null ? _arrowW + T.P(6) : it.Shortcut.Length > 0 ? _arrowW + T.P(6) : T.P(8));
-            var tr = new Rectangle(r.X + _txtX, r.Y, Math.Max(0, textRight - (r.X + _txtX)), r.Height);
-            TextRenderer.DrawText(g, it.Text, _font, tr, fg, TextFlags | TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
+            // 文本：GDI 分段绘制 Segoe UI + Microsoft YaHei UI 混排
+            int tLeft = r.X + _txtPadLeft + _iconW;
+            int tRight = it.Sub != null ? r.Right - _arrowW - T.P(8)
+                       : it.Shortcut.Length > 0 ? r.Right - T.P(24) - TextRenderer.MeasureText(g, it.Shortcut, _fontShort, new Size(2048, 2048), TextFlags).Width - T.P(8)
+                       : r.Right - T.P(4);
+            var tr = new Rectangle(tLeft, r.Y, Math.Max(0, tRight - tLeft), r.Height);
+            DrawMixedGdi(g, it.Text, _fontLat, _fontCjk, tr, fg, TextFormatFlags.Left);
             // 子菜单箭头 / 快捷键
             if (it.Sub != null)
             {
-                var ar = new Rectangle(r.Right - _arrowW, r.Y, _arrowW - T.P(2), r.Height);
-                TextRenderer.DrawText(g, "\uE76C", _fontIcon, ar, it.Enabled ? T.Text : fg,
-                    TextFlags | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                float acx = (r.Right - _pad - _arrowW / 2f) / T.Scale;
+                UiKit.DrawGlyph(g, "\uE76C", acx, cy / T.Scale, 10f, it.Enabled ? T.Text : fg);
             }
             else if (it.Shortcut.Length > 0)
             {
-                var sr = new Rectangle(r.X, r.Y, Math.Max(0, r.Width - T.P(14)), r.Height);
+                var sr = new Rectangle(r.X, r.Y, Math.Max(0, r.Width - _pad * 2), r.Height);
                 TextRenderer.DrawText(g, it.Shortcut, _fontShort, sr, it.Enabled ? T.MenuShortcut : fg,
                     TextFlags | TextFormatFlags.VerticalCenter | TextFormatFlags.Right);
             }

@@ -174,15 +174,15 @@ internal sealed class SettingsPage : Control
         y += GroupGap;
 
         Header("常规");
-        Card("combo", "startpage", "默认起始页", "指定启动任务管理器时显示的页面", "\uE8A9");
-        Card("combo", "speed", "实时更新速度", "选择更新系统资源使用情况报告的频率", "\uE9D9");
-        Expander("windowmgr", "窗口管理", "指定默认任务管理器窗口行为", "\uE7C4", new[]
+        Card("combo", "startpage", "默认起始页", "指定启动任务管理器时显示的页面", "\uEB3B");
+        Card("combo", "speed", "实时更新速度", "选择更新系统资源使用情况报告的频率", "\uEC49");
+        Expander("windowmgr", "窗口管理", "指定默认任务管理器窗口行为", "\uEE40", new[]
         {
             ("topmost", "置于顶层"),
             ("minonuse", "使用时最小化"),
             ("hidewhenmin", "最小化时隐藏")
         });
-        Expander("otheropts", "其他选项", "显示完整帐户名，显示所有进程的历史记录，确认对话框设置", "\uE713", new[]
+        Expander("otheropts", "其他选项", "显示完整帐户名，显示所有进程的历史记录，确认对话框设置", "\uE71D", new[]
         {
             ("fullname", "显示完整账户名"),
             ("showhistory", "显示所有进程的历史记录"),
@@ -191,7 +191,7 @@ internal sealed class SettingsPage : Control
         y += GroupGap;
 
         Header("高级");
-        Expander("lkd", "实时内核内存转储选项", "如果内存不足，则中止，捕获虚拟机监控程序页面，包括非必要页面，捕获用户页面", "\uE7C3", new[]
+        Expander("lkd", "实时内核内存转储选项", "如果内存不足，则中止，捕获虚拟机监控程序页面，包括非必要页面，捕获用户页面", "\uEEA0", new[]
         {
             ("dumpabort", "如果内存不足，则中止"),
             ("dumphyper", "捕获虚拟机监控程序页面"),
@@ -201,11 +201,11 @@ internal sealed class SettingsPage : Control
         y += GroupGap;
 
         Header("重置设置");
-        Card("action", "reset", "重置设置", "将所有设置重置为默认设置", "\uE777");
+        Card("action", "reset", "重置设置", "将所有设置重置为默认设置", "");
         y += GroupGap;
 
         Header("反馈");
-        Card("action", "feedback", "反馈", "发送反馈", "\uE939");
+        Card("action", "feedback", "反馈", "发送反馈", "");
         y += 83f;
         _contentH = y;
         _maxScroll = Math.Max(0f, _contentH - ViewHDip);
@@ -316,10 +316,12 @@ internal sealed class SettingsPage : Control
 
         float hh = it.Kind == "expander" ? it.HeaderH : 69f;
         bool hasSub = !string.IsNullOrEmpty(it.Sub);
-        // 图标（24 DIP 盒，居中，右侧 23 DIP 间距 -> 文字从 69 DIP 开始）
-        UiKit.DrawGlyph(g, it.Glyph, x + 34f, yTop + hh / 2f, 16f, IconCol);
+        // 真机 EntityItem：Padding 22，图标盒 24×24，IconContentPresenter 右边距 23 -> 有图标时文字从 69 DIP 开始；
+        // 无图标（重置设置/反馈）时图标列折叠，文字从 22 DIP 开始
+        bool hasIcon = !string.IsNullOrEmpty(it.Glyph);
+        if (hasIcon) UiKit.DrawGlyph(g, it.Glyph, x + 34f, yTop + hh / 2f, 20f, IconCol);
 
-        float tx = x + 69f;
+        float tx = x + (hasIcon ? 69f : 22f);
         float titleCenter = yTop + 23f;
         var titleR = new RectangleF(T.P(tx), T.P(titleCenter - 13f), T.P(Math.Max(20f, w - (tx - x) - 16f)), T.P(26f));
         UiKit.DrawMixed(g, it.Title, FRowLat, FRowCjk, T.Text, titleR, StringAlignment.Near);

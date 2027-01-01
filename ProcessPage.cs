@@ -45,7 +45,6 @@ public sealed class ProcessPage : Control
     private readonly Profile _p;
     private readonly List<ProcEntry> _entries = new();
     private readonly List<VisRow> _rows = new();
-    private readonly Dictionary<string, Image?> _icons = new(StringComparer.OrdinalIgnoreCase);
     private readonly Random _rnd = new();
 
     private ProcEntry? _selected, _hover;
@@ -63,7 +62,7 @@ public sealed class ProcessPage : Control
     private double _memPctCur;
     private bool _hasBase;
 
-    private Font _fRow = null!, _fNum = null!, _fGroup = null!, _fGroupLatin = null!, _fHeadVal = null!, _fHeadCap = null!, _fHeadCjk = null!, _fCjkRow = null!, _fFallback = null!;
+    private Font _fRow = null!, _fNum = null!, _fGroup = null!, _fGroupLatin = null!, _fHeadVal = null!, _fHeadCap = null!, _fHeadCjk = null!, _fCjkRow = null!;
     private bool _fontsBuilt;
 
     internal MainForm? Host;
@@ -139,17 +138,14 @@ public sealed class ProcessPage : Control
         _fHeadVal = T.Make(T.FamLatinSemi, 16f);
         _fHeadCap = T.Make(T.FamLatin, 12f);
         _fHeadCjk = T.Make(T.FamCjk, 12f);
-        _fFallback = T.Make(T.FamLatinSemi, 7f);
     }
 
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
-            foreach (var img in _icons.Values) { try { img?.Dispose(); } catch { } }
-            _icons.Clear();
             _fRow?.Dispose(); _fNum?.Dispose(); _fGroup?.Dispose(); _fGroupLatin?.Dispose();
-            _fHeadVal?.Dispose(); _fHeadCap?.Dispose(); _fHeadCjk?.Dispose(); _fCjkRow?.Dispose(); _fFallback?.Dispose();
+            _fHeadVal?.Dispose(); _fHeadCap?.Dispose(); _fHeadCjk?.Dispose(); _fCjkRow?.Dispose();
         }
         base.Dispose(disposing);
     }
@@ -281,9 +277,9 @@ public sealed class ProcessPage : Control
         }
         if (!server)
         {
-            Add("bg", "ArmouryCrate.Service", "generic", 0.05, 0.42, 0.1, 0, 0, C(49, 67, 91), "A");
-            Add("bg", "ArmouryCrate.UserSessionHelper", "generic", 0, 0.14, 0, 0, 0, C(49, 67, 91), "A");
-            Add("bg", "LightingService", "generic", 0, 0.12, 0, 0, 0, C(49, 67, 91), "L");
+            Add("bg", "ArmouryCrate.Service", "armoury", 0.05, 0.42, 0.1, 0, 0, C(49, 67, 91), "A");
+            Add("bg", "ArmouryCrate.UserSessionHelper", "armoury", 0, 0.14, 0, 0, 0, C(49, 67, 91), "A");
+            Add("bg", "LightingService", "armoury", 0, 0.12, 0, 0, 0, C(49, 67, 91), "L");
             Add("bg", "Wallpaper Engine", "wallpaper", 0.35, 0.62, 0.1, 0, 0.45, C(33, 93, 110), "\uE7F4");
             Add("bg", "Everything", "everything", 0, 0.15, 0, 0, 0, C(230, 126, 34), "\uE721");
             Add("bg", "Steam Client Service", "steam", 0, 0.13, 0, 0, 0, C(23, 38, 56), "S");
@@ -916,29 +912,27 @@ public sealed class ProcessPage : Control
     {
         var rect = new Rectangle(T.P(xDip), T.P(cyDip - 8f), T.P(16f), T.P(16f));
         float cx = xDip + 8f;
-        switch (e.IconKey)
-        {
-            case "service": DrawServiceHostIcon(g, rect); return;
-            case "search": DrawGlyph(g, "\uE721", cx, cyDip, 13f, Color.FromArgb(107, 107, 107)); return;
-            case "settings": DrawSettingsIcon(g, rect); return;
-            case "shield": DrawShieldIcon(g, rect); return;
-            case "onedrive": DrawGlyph(g, "\uE753", cx, cyDip, 14.5f, Color.FromArgb(0, 120, 212)); return;
-        }
-        if (e.IconKey == "generic" || e.IconKey == "userapp")
-        {
-            if (e.IconKey == "userapp" || string.IsNullOrEmpty(e.Glyph)) { DrawGenericIcon(g, rect); return; }
-            DrawFallbackIcon(g, e, rect);
-            return;
-        }
-        var img = GetIcon(e.IconKey);
+        // 统一走 UiKit 的真实高分 Shell 图标（含 UWP / 系统进程），取不到才用手绘/字形回退
+        var img = UiKit.GetIcon(e.IconKey);
         if (img != null)
         {
             var old = g.InterpolationMode;
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
             g.DrawImage(img, rect);
             g.InterpolationMode = old;
+            return;
         }
-        else DrawFallbackIcon(g, e, rect);
+        switch (e.IconKey)
+        {
+            case "service":
+            case "generic":
+            case "userapp": DrawGenericIcon(g, rect); return;
+            case "search": DrawGlyph(g, "\uE721", cx, cyDip, 13f, Color.FromArgb(107, 107, 107)); return;
+            case "settings": DrawSettingsIcon(g, rect); return;
+            case "shield": DrawShieldIcon(g, rect); return;
+            case "onedrive": DrawGlyph(g, "\uE753", cx, cyDip, 14.5f, Color.FromArgb(0, 120, 212)); return;
+        }
+        DrawFallbackIcon(g, e, rect);
     }
 
     // 与真机 24H2 进程页一致的“通用应用窗口”占位图标：灰框白窗、灰色标题条、中央蓝色方块、两侧灰线
@@ -981,36 +975,6 @@ public sealed class ProcessPage : Control
             }
         }
         g.SmoothingMode = oldS;
-    }
-
-    private static GraphicsPath RoundRectF(RectangleF r, float radius)
-    {
-        var p = new GraphicsPath();
-        float d = Math.Max(0.5f, radius * 2f);
-        p.AddArc(r.X, r.Y, d, d, 180, 90);
-        p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
-        p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
-        p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
-        p.CloseFigure();
-        return p;
-    }
-
-    // 真机“服务主机: ...”图标：浅蓝渐变方块 + 白色齿轮
-    private void DrawServiceHostIcon(Graphics g, Rectangle r)
-    {
-        var oldS = g.SmoothingMode;
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        float x = r.X, y = r.Y, w = r.Width, h = r.Height;
-        var rr = new RectangleF(x + w * 0.02f, y + h * 0.02f, w * 0.96f, h * 0.96f);
-        using (var path = RoundRectF(rr, T.Q(1.1f)))
-        {
-            using var br = new LinearGradientBrush(rr, Color.FromArgb(188, 222, 247), Color.FromArgb(98, 160, 220), 55f);
-            g.FillPath(br, path);
-            using var pen = new Pen(Color.FromArgb(176, 202, 227), Math.Max(1f, T.Q(0.8f)));
-            g.DrawPath(pen, path);
-        }
-        g.SmoothingMode = oldS;
-        DrawGlyph(g, "\uE713", (r.X + w * 0.5f) / T.Scale, (r.Y + h * 0.5f) / T.Scale, 12.4f, Color.White);
     }
 
     // 真机“设置”图标：灰色齿轮 + 蓝色圆心
@@ -1059,84 +1023,10 @@ public sealed class ProcessPage : Control
 
     private void DrawFallbackIcon(Graphics g, ProcEntry e, Rectangle r)
     {
-        using var path = new GraphicsPath();
-        float d = Math.Max(2f, r.Width * 0.22f);
-        path.AddArc(r.X, r.Y, d, d, 180, 90);
-        path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
-        path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
-        path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
-        path.CloseFigure();
-        using var br = new SolidBrush(e.FallbackColor);
-        g.FillPath(br, path);
-        if (!string.IsNullOrEmpty(e.Glyph) && e.Glyph.Length == 1 && e.Glyph[0] >= 0xE000)
-        {
-            DrawGlyph(g, e.Glyph, (r.X + r.Width * 0.5f) / T.Scale, (r.Y + r.Height * 0.5f) / T.Scale, 9f, Color.White);
-            return;
-        }
-        string txt = string.IsNullOrEmpty(e.Glyph) ? "?" : e.Glyph;
-        using var sf = new StringFormat(StringFormat.GenericTypographic) { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
-        using var tb = new SolidBrush(Color.White);
-        using var f = T.Make(T.FamLatinSemi, txt.Length >= 3 ? 5.2f : txt.Length == 2 ? 7f : 9f);
-        g.DrawString(txt, f, tb, new RectangleF(r.X, r.Y, r.Width, r.Height), sf);
+        UiKit.DrawIcon(g, e.IconKey, e.Glyph, e.FallbackColor, r);
     }
 
-    private Image? GetIcon(string key)
-    {
-        if (_icons.TryGetValue(key, out var cached)) return cached;
-        Image? img = null;
-        try
-        {
-            if (key == "taskmgr") img = MainForm.Res("app-icon");
-            else
-            {
-                string? path = key switch
-                {
-                    "edge" => FirstFile(
-                        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), @"Microsoft\Edge\Application\msedge.exe"),
-                        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"Microsoft\Edge\Application\msedge.exe")),
-                    "explorer" => FirstFile(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe")),
-                    "vscode" => FirstFile(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Programs\Microsoft VS Code\Code.exe")),
-                    "steam" => FirstFile(
-                        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), @"Steam\steam.exe"),
-                        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"Steam\steam.exe")),
-                    "wechat" => FirstFile(
-                        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"Tencent\WeChat\WeChat.exe"),
-                        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), @"Tencent\WeChat\WeChat.exe"),
-                        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"Tencent\Weixin\Weixin.exe")),
-                    "obs" => FirstFile(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"obs-studio\bin\64bit\obs64.exe")),
-                    "premiere" => FirstFile(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"Adobe\Adobe Premiere Pro 2025\Adobe Premiere Pro.exe")),
-                    "terminal" => FirstFile(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), @"System32\WindowsTerminal.exe")),
-                    "nvidia" => FirstFile(
-                        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"NVIDIA Corporation\NVIDIA App\CEF\NVIDIA App.exe"),
-                        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"NVIDIA Corporation\NVIDIA GeForce Experience\NVIDIA GeForce Experience.exe")),
-                    "amd" => FirstFile(
-                        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"amdfendrsr.exe"),
-                        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"AMD\CNext\CNext\RadeonSoftware.exe")),
-                    "wallpaper" => FirstFile(
-                        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), @"Steam\steamapps\common\wallpaper_engine\wallpaper32.exe"),
-                        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"Steam\steamapps\common\wallpaper_engine\wallpaper32.exe")),
-                    "everything" => FirstFile(
-                        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"Everything\Everything.exe"),
-                        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), @"Everything\Everything.exe")),
-                    _ => null
-                };
-                if (!string.IsNullOrEmpty(path))
-                {
-                    using var ico = Icon.ExtractAssociatedIcon(path);
-                    if (ico != null) img = ico.ToBitmap();
-                }
-            }
-        }
-        catch { img = null; }
-        _icons[key] = img;
-        return img;
-    }
-
-    private static string? FirstFile(params string[] paths)
-    {
-        foreach (var p in paths) { try { if (File.Exists(p)) return p; } catch { } }
-        return null;
-    }
+    // ---------------- 图标/交互 ----------------
 
     private void DrawGlyph(Graphics g, string glyph, float cxDip, float cyDip, float sizeDip, Color color)
     {

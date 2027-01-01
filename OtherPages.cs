@@ -119,9 +119,9 @@ internal sealed class StartupAppsPage : TaskTablePage
         Add("Everything", "voidtools", false, "低", "everything", "1.5", Color.FromArgb(238, 120, 42), "");
         Add("Armoury Crate", "ASUSTeK COMPUTER INC.", true, "高", "armoury", "AC", Color.FromArgb(56, 60, 66), "");
         Add("NVIDIA App", "NVIDIA Corporation", false, "中", "nvidia", "", Color.Empty, "");
-        Add("搜狗输入法", "北京搜狗科技发展有限公司", true, "低", "", "SG", Color.FromArgb(255, 122, 0), "");
-        Add("ToDesk", "海南有趣科技有限公司", true, "中", "", "TD", Color.FromArgb(31, 118, 255), "");
-        Add("PowerToys", "Microsoft Corporation", false, "低", "", "PT", Color.FromArgb(0, 120, 212), "");
+        Add("搜狗输入法", "北京搜狗科技发展有限公司", true, "低", "sogou", "", Color.FromArgb(255, 122, 0), "");
+        Add("ToDesk", "海南有趣科技有限公司", true, "中", "todesk", "", Color.FromArgb(31, 118, 255), @"C:\Program Files\ToDesk\ToDesk.exe");
+        Add("PowerToys", "Microsoft Corporation", false, "低", "powertoys", "", Color.FromArgb(0, 120, 212), "");
     }
 
     private void Add(string name, string publisher, bool enabled, string impact, string iconKey, string glyph, Color color, string exe)
