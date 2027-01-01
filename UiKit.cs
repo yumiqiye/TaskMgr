@@ -647,6 +647,139 @@ internal static class UiKit
     [DllImport("gdi32.dll")]
     private static extern bool DeleteObject(IntPtr hObject);
 
+    [DllImport("gdi32.dll")]
+    private static extern int GetObject(IntPtr hgdiobj, int cbBuffer, out BITMAP lpvObject);
+
+    [DllImport("gdi32.dll")]
+    private static extern int GetDIBits(IntPtr hdc, IntPtr hbm, uint start, uint cLines,
+        byte[] lpvBits, ref BITMAPINFOHEADER lpbmi, uint usage);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetDC(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetIconInfo(IntPtr hIcon, out ICONINFO piconinfo);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BITMAP
+    {
+        public int bmType, bmWidth, bmHeight, bmWidthBytes;
+        public ushort bmPlanes, bmBitsPixel;
+        public IntPtr bmBits;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BITMAPINFOHEADER
+    {
+        public int biSize, biWidth, biHeight;
+        public ushort biPlanes, biBitCount;
+        public int biCompression, biSizeImage, biXPelsPerMeter, biYPelsPerMeter, biClrUsed, biClrImportant;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ICONINFO
+    {
+        [MarshalAs(UnmanagedType.Bool)] public bool fIcon;
+        public int xHotspot, yHotspot;
+        public IntPtr hbmMask, hbmColor;
+    }
+
+    // 读取 HBITMAP 的 32 位 BGRA 像素（保留 alpha；透明区不再变成黑色）
+    private static byte[]? ReadHBitmapPixels(IntPtr hbm, int w, int h, bool premultiplied, out bool hasAlpha)
+    {
+        hasAlpha = false;
+        if (w <= 0 || h <= 0) return null;
+        var bi = new BITMAPINFOHEADER
+        {
+            biSize = Marshal.SizeOf<BITMAPINFOHEADER>(),
+            biWidth = w, biHeight = -h, biPlanes = 1, biBitCount = 32, biCompression = 0
+        };
+        var buf = new byte[w * h * 4];
+        IntPtr hdc = GetDC(IntPtr.Zero);
+        try
+        {
+            if (GetDIBits(hdc, hbm, 0, (uint)h, buf, ref bi, 0) == 0) return null;
+        }
+        finally { ReleaseDC(IntPtr.Zero, hdc); }
+        for (int i = 3; i < buf.Length; i += 4)
+            if (buf[i] != 0) { hasAlpha = true; break; }
+        if (!hasAlpha)
+        {
+            for (int i = 3; i < buf.Length; i += 4) buf[i] = 255;
+            return buf;
+        }
+        if (!premultiplied)
+        {
+            // 直通 alpha 需要 GDI+ 按 straight 处理，直接原样保留即可
+        }
+        return buf;
+    }
+
+    private static Bitmap? MakeIconBitmap(byte[] buf, int w, int h, bool hasAlpha, bool premultiplied)
+    {
+        var fmt = hasAlpha && premultiplied ? PixelFormat.Format32bppPArgb : PixelFormat.Format32bppArgb;
+        var bmp = new Bitmap(w, h, fmt);
+        var data = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, fmt);
+        try
+        {
+            int stride = w * 4;
+            for (int y = 0; y < h; y++)
+                Marshal.Copy(buf, y * stride, data.Scan0 + y * data.Stride, stride);
+        }
+        finally { bmp.UnlockBits(data); }
+        return bmp;
+    }
+
+    // HBITMAP -> Bitmap（Shell GetImage 返回预乘 BGRA）
+    private static Bitmap? HBitmapToBitmap(IntPtr hbm, bool premultiplied)
+    {
+        if (hbm == IntPtr.Zero) return null;
+        if (GetObject(hbm, Marshal.SizeOf<BITMAP>(), out BITMAP bm) == 0) return null;
+        int w = bm.bmWidth, h = bm.bmHeight;
+        var buf = ReadHBitmapPixels(hbm, w, h, premultiplied, out bool hasAlpha);
+        if (buf == null) return null;
+        return MakeIconBitmap(buf, w, h, hasAlpha, premultiplied);
+    }
+
+    // HICON -> Bitmap（保留 32 位图标 alpha，必要时用 AND mask 补透明）
+    private static Bitmap? HIconToBitmap(IntPtr hIcon)
+    {
+        if (hIcon == IntPtr.Zero) return null;
+        if (!GetIconInfo(hIcon, out ICONINFO ii)) return null;
+        try
+        {
+            if (ii.hbmColor == IntPtr.Zero) return null;
+            if (GetObject(ii.hbmColor, Marshal.SizeOf<BITMAP>(), out BITMAP bm) == 0) return null;
+            int w = bm.bmWidth, h = bm.bmHeight;
+            var buf = ReadHBitmapPixels(ii.hbmColor, w, h, false, out bool hasAlpha);
+            if (buf == null) return null;
+            if (!hasAlpha && ii.hbmMask != IntPtr.Zero)
+            {
+                var mask = ReadHBitmapPixels(ii.hbmMask, w, h, false, out _);
+                if (mask != null)
+                {
+                    bool anyOpaque = false;
+                    for (int i = 0; i < buf.Length; i += 4)
+                    {
+                        // AND mask：白色为透明，黑色为不透明
+                        if (mask[i] > 127) buf[i + 3] = 0;
+                        else { buf[i + 3] = 255; anyOpaque = true; }
+                    }
+                    hasAlpha = anyOpaque;
+                }
+            }
+            return MakeIconBitmap(buf, w, h, hasAlpha, false);
+        }
+        finally
+        {
+            if (ii.hbmColor != IntPtr.Zero) DeleteObject(ii.hbmColor);
+            if (ii.hbmMask != IntPtr.Zero) DeleteObject(ii.hbmMask);
+        }
+    }
+
     private static Image? LoadShellImage(string parsingName)
     {
         try
@@ -660,15 +793,10 @@ internal static class UiKit
                 if (hr != 0 || hbm == IntPtr.Zero) return null;
                 try
                 {
+                    var bmp = HBitmapToBitmap(hbm, true);
+                    if (bmp != null) return bmp;
                     using var src = Image.FromHbitmap(hbm);
-                    var bmp = new Bitmap(src.Width, src.Height, PixelFormat.Format32bppPArgb);
-                    using (var g = Graphics.FromImage(bmp))
-                    {
-                        g.Clear(Color.Transparent);
-                        g.CompositingMode = CompositingMode.SourceCopy;
-                        g.DrawImage(src, new Rectangle(0, 0, src.Width, src.Height));
-                    }
-                    return bmp;
+                    return new Bitmap(src);
                 }
                 finally { DeleteObject(hbm); }
             }
@@ -686,8 +814,8 @@ internal static class UiKit
             try
             {
                 using var ico = new Icon(path, new Size(IconSize, IconSize));
-                using var bmp = ico.ToBitmap();
-                return new Bitmap(bmp);
+                var hb = HIconToBitmap(ico.Handle);
+                if (hb != null) return hb;
             }
             catch { }
         }
@@ -705,9 +833,8 @@ internal static class UiKit
             {
                 try
                 {
-                    using var ico = Icon.FromHandle(large);
-                    using var b = ico.ToBitmap();
-                    return new Bitmap(b);
+                    var b = HIconToBitmap(large);
+                    if (b != null) return b;
                 }
                 finally { DestroyIcon(large); }
             }
@@ -717,7 +844,11 @@ internal static class UiKit
         try
         {
             using var ico = Icon.ExtractAssociatedIcon(path);
-            if (ico != null) return new Bitmap(ico.ToBitmap());
+            if (ico != null)
+            {
+                var b = HIconToBitmap(ico.Handle);
+                if (b != null) return b;
+            }
         }
         catch { }
         return null;
