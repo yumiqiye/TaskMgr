@@ -7,6 +7,7 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Drawing.Text;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
 namespace TaskMgr;
@@ -258,7 +259,7 @@ internal static class UiKit
     private static bool DrawBrandFallback(Graphics g, string key, Rectangle r)
     {
         if (key is not ("steam" or "vscode" or "wechat" or "obs" or "premiere" or "wallpaper" or
-            "everything" or "armoury" or "sogou" or "todesk" or "powertoys" or "doubao" or "docker" or "sql" or "clock" or "xbox"))
+            "everything" or "armoury" or "sogou" or "todesk" or "powertoys" or "doubao" or "docker" or "sql" or "sqlservr" or "ssms" or "clock" or "xbox" or "nvidia" or "amd" or "realtek"))
             return false;
         var oldS = g.SmoothingMode;
         var oldP = g.PixelOffsetMode;
@@ -455,6 +456,8 @@ internal static class UiKit
                     return true;
                 }
                 case "sql":
+                case "sqlservr":
+                case "ssms":
                 {
                     var tile = new RectangleF(x, y, w, h);
                     using (var path = RoundPath(tile, w * 0.20f))
@@ -462,7 +465,45 @@ internal static class UiKit
                         g.FillPath(br, path);
                     using var f = T.Make(T.FamLatinSemi, w * 0.38f / T.Scale);
                     using var sf = new StringFormat(StringFormat.GenericTypographic) { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
-                    g.DrawString("SQL", f, Brushes.White, new RectangleF(x, y - h * 0.02f, w, h), sf);
+                    g.DrawString(key == "ssms" ? "SSMS" : "SQL", f, Brushes.White, new RectangleF(x, y - h * 0.02f, w, h), sf);
+                    return true;
+                }
+                case "nvidia":
+                {
+                    var rr = new RectangleF(x + w * 0.03f, y + h * 0.03f, w * 0.94f, h * 0.94f);
+                    using (var path = RoundPath(rr, w * 0.20f))
+                    using (var br = new LinearGradientBrush(rr, Color.FromArgb(28, 28, 28), Color.FromArgb(8, 8, 8), 90f))
+                        g.FillPath(br, path);
+                    using var eye = new Pen(Color.FromArgb(118, 185, 0), Math.Max(1.4f, w * 0.15f)) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+                    g.DrawArc(eye, x + w * 0.16f, y + h * 0.28f, w * 0.68f, h * 0.50f, 195, 150);
+                    using var dot = new SolidBrush(Color.FromArgb(118, 185, 0));
+                    g.FillEllipse(dot, x + w * 0.41f, y + h * 0.38f, w * 0.18f, h * 0.18f);
+                    return true;
+                }
+                case "amd":
+                {
+                    var tile = new RectangleF(x, y, w, h);
+                    using (var path = RoundPath(tile, w * 0.20f))
+                    using (var br = new LinearGradientBrush(tile, Color.FromArgb(232, 46, 38), Color.FromArgb(164, 20, 18), 90f))
+                        g.FillPath(br, path);
+                    using var p = new Pen(Color.White, Math.Max(1.4f, w * 0.13f)) { StartCap = LineCap.Square, EndCap = LineCap.Square, LineJoin = LineJoin.Miter };
+                    g.DrawLines(p, new[]
+                    {
+                        new PointF(x + w * 0.22f, y + h * 0.72f), new PointF(x + w * 0.50f, y + h * 0.30f),
+                        new PointF(x + w * 0.78f, y + h * 0.72f)
+                    });
+                    g.DrawLine(p, x + w * 0.34f, y + h * 0.58f, x + w * 0.66f, y + h * 0.58f);
+                    return true;
+                }
+                case "realtek":
+                {
+                    var tile = new RectangleF(x, y, w, h);
+                    using (var path = RoundPath(tile, w * 0.22f))
+                    using (var br = new LinearGradientBrush(tile, Color.FromArgb(24, 110, 170), Color.FromArgb(8, 62, 112), 90f))
+                        g.FillPath(br, path);
+                    using var f = T.Make(T.FamLatinSemi, w * 0.58f / T.Scale);
+                    using var sf = new StringFormat(StringFormat.GenericTypographic) { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
+                    g.DrawString("R", f, Brushes.White, new RectangleF(x, y - h * 0.02f, w, h), sf);
                     return true;
                 }
                 case "clock":
@@ -638,16 +679,29 @@ internal static class UiKit
 
     private static Image? LoadExeIcon(string path)
     {
+        if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
+        // 原生 .ico 文件直接按高分尺寸载入
+        if (path.EndsWith(".ico", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                using var ico = new Icon(path, new Size(IconSize, IconSize));
+                using var bmp = ico.ToBitmap();
+                return new Bitmap(bmp);
+            }
+            catch { }
+        }
         // 先走 Shell 高分图像接口
         var shell = LoadShellImage(path);
         if (shell != null) return shell;
-        // 再尝试从 PE 资源直接抽取 256px 图标
+        // 再尝试从 PE 资源直接抽取 256px 图标（exe / dll 均可）
         try
         {
             uint sz = (uint)(256 | (256 << 16));
             int hr = SHDefExtractIconW(path, 0, 0, out IntPtr large, out IntPtr small, sz);
             if (small != IntPtr.Zero) DestroyIcon(small);
-            if (hr == 0 && large != IntPtr.Zero)
+            // S_FALSE(1) 时也可能返回有效图标句柄，因此以句柄为准
+            if (large != IntPtr.Zero)
             {
                 try
                 {
@@ -704,13 +758,54 @@ internal static class UiKit
         return null;
     }
 
-    private static string? RegistryUninstall(string exeName)
+    private sealed class InstalledAppInfo
     {
+        public string Name = "";
+        public string IconPath = "";
+        public int IconIndex;
+        public string Loc = "";
+    }
+
+    private static List<InstalledAppInfo>? _installedApps;
+
+    private static (string path, int index)? SplitIconLocation(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        try
+        {
+            string s = Environment.ExpandEnvironmentVariables(raw.Trim());
+            int index = 0;
+            if (s.StartsWith("\""))
+            {
+                int close = s.IndexOf('"', 1);
+                if (close > 0)
+                {
+                    string rest = s[(close + 1)..].Trim();
+                    if (rest.StartsWith(",") && int.TryParse(rest[1..].Trim(), out int qi)) index = qi;
+                    s = s[1..close];
+                }
+            }
+            else
+            {
+                int comma = s.LastIndexOf(',');
+                if (comma > 3 && int.TryParse(s[(comma + 1)..].Trim(), out int ci)) { index = ci; s = s[..comma].Trim(); }
+            }
+            s = s.Trim().Trim('"');
+            return s.Length > 0 ? (s, index) : null;
+        }
+        catch { return null; }
+    }
+
+    private static List<InstalledAppInfo> InstalledApps()
+    {
+        if (_installedApps != null) return _installedApps;
+        var list = new List<InstalledAppInfo>();
         string[] subKeys =
         {
             @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
             @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"
         };
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var hive in new[] { Registry.LocalMachine, Registry.CurrentUser })
         {
             foreach (var sub in subKeys)
@@ -725,22 +820,24 @@ internal static class UiKit
                         {
                             using var k = baseKey.OpenSubKey(name);
                             if (k == null) continue;
-                            var icon = k.GetValue("DisplayIcon") as string;
-                            if (!string.IsNullOrEmpty(icon))
+                            string id = hive.Name + "\\" + sub + "\\" + name;
+                            if (!seen.Add(id)) continue;
+                            var info = new InstalledAppInfo
                             {
-                                string p = Environment.ExpandEnvironmentVariables(icon.Trim().Trim('"'));
-                                int comma = p.LastIndexOf(',');
-                                if (comma > 3 && int.TryParse(p[(comma + 1)..].Trim(), out _)) p = p[..comma].Trim().Trim('"');
-                                if (p.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
-                                    Path.GetFileName(p).Equals(exeName, StringComparison.OrdinalIgnoreCase) &&
-                                    File.Exists(p)) return p;
-                            }
-                            var loc = k.GetValue("InstallLocation") as string;
-                            if (!string.IsNullOrEmpty(loc))
+                                Name = (k.GetValue("DisplayName") as string ?? "").Trim()
+                            };
+                            string loc = k.GetValue("InstallLocation") as string ?? "";
+                            if (loc.Trim().Length > 0)
                             {
-                                string p = Path.Combine(Environment.ExpandEnvironmentVariables(loc.Trim().Trim('"')), exeName);
-                                if (File.Exists(p)) return p;
+                                try { info.Loc = Environment.ExpandEnvironmentVariables(loc.Trim().Trim('"')); } catch { }
                             }
+                            var ic = SplitIconLocation(k.GetValue("DisplayIcon") as string);
+                            if (ic != null)
+                            {
+                                info.IconPath = ic.Value.path;
+                                info.IconIndex = ic.Value.index;
+                            }
+                            if (info.Name.Length > 0 || info.IconPath.Length > 0) list.Add(info);
                         }
                         catch { }
                     }
@@ -748,7 +845,206 @@ internal static class UiKit
                 catch { }
             }
         }
+        _installedApps = list;
+        return list;
+    }
+
+    private static string? RegistryUninstall(string exeName)
+    {
+        foreach (var app in InstalledApps())
+        {
+            try
+            {
+                if (app.IconPath.Length > 0 && File.Exists(app.IconPath) &&
+                    app.IconPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
+                    Path.GetFileName(app.IconPath).Equals(exeName, StringComparison.OrdinalIgnoreCase))
+                    return app.IconPath;
+                if (app.Loc.Length > 0)
+                {
+                    string p = Path.Combine(app.Loc, exeName);
+                    if (File.Exists(p)) return p;
+                }
+            }
+            catch { }
+        }
         return null;
+    }
+
+    private static string? FindInstalledDisplayIcon(params string[] keywords)
+    {
+        foreach (var app in InstalledApps())
+        {
+            if (app.Name.Length == 0 || app.IconPath.Length == 0) continue;
+            bool match = false;
+            foreach (var kw in keywords)
+                if (app.Name.Contains(kw, StringComparison.OrdinalIgnoreCase)) { match = true; break; }
+            if (!match) continue;
+            if (!File.Exists(app.IconPath)) continue;
+            if (app.IconPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
+                app.IconPath.EndsWith(".ico", StringComparison.OrdinalIgnoreCase) ||
+                app.IconPath.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+                return app.IconPath;
+        }
+        return null;
+    }
+
+    private static List<(string Name, string Target)>? _startMenuLinks;
+
+    private static List<(string Name, string Target)> StartMenuLinks()
+    {
+        if (_startMenuLinks != null) return _startMenuLinks;
+        var list = new List<(string Name, string Target)>();
+        try
+        {
+            Type? t = Type.GetTypeFromProgID("WScript.Shell");
+            object? sh = t == null ? null : Activator.CreateInstance(t);
+            if (sh != null)
+            {
+                foreach (var special in new[] { Environment.SpecialFolder.StartMenu, Environment.SpecialFolder.CommonStartMenu })
+                {
+                    string dir = Path.Combine(Environment.GetFolderPath(special), "Programs");
+                    if (!Directory.Exists(dir)) continue;
+                    IEnumerable<string> files;
+                    try { files = Directory.EnumerateFiles(dir, "*.lnk", SearchOption.AllDirectories); }
+                    catch { continue; }
+                    foreach (var f in files)
+                    {
+                        try
+                        {
+                            dynamic dsh = sh;
+                            dynamic sc = dsh.CreateShortcut(f);
+                            string target = (string)sc.TargetPath;
+                            if (!string.IsNullOrWhiteSpace(target) && File.Exists(target))
+                                list.Add((Path.GetFileNameWithoutExtension(f), target));
+                        }
+                        catch { }
+                    }
+                }
+            }
+        }
+        catch { }
+        _startMenuLinks = list;
+        return list;
+    }
+
+    private static string? FindStartMenuExe(params string[] keywords)
+    {
+        foreach (var kw in keywords)
+        {
+            foreach (var (name, target) in StartMenuLinks())
+            {
+                if (name.Contains(kw, StringComparison.OrdinalIgnoreCase) ||
+                    Path.GetFileName(target).Contains(kw, StringComparison.OrdinalIgnoreCase))
+                    return target;
+            }
+        }
+        return null;
+    }
+
+    private static List<string>? _steamLibraries;
+
+    private static List<string> SteamLibraries()
+    {
+        if (_steamLibraries != null) return _steamLibraries;
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var roots = new List<string>();
+        try
+        {
+            using var k = Registry.CurrentUser.OpenSubKey(@"Software\Valve\Steam");
+            if (k?.GetValue("SteamPath") is string sp && sp.Length > 0) roots.Add(sp.Replace('/', '\\'));
+            using var k2 = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\WOW6432Node\Valve\Steam");
+            if (k2?.GetValue("InstallPath") is string ip && ip.Length > 0) roots.Add(ip);
+        }
+        catch { }
+        try
+        {
+            foreach (var d in DriveInfo.GetDrives())
+            {
+                if (!d.IsReady) continue;
+                string r = d.RootDirectory.FullName;
+                roots.Add(Path.Combine(r, "Steam"));
+                roots.Add(Path.Combine(r, "SteamLibrary"));
+                roots.Add(Path.Combine(r, @"Program Files (x86)\Steam"));
+                roots.Add(Path.Combine(r, @"Program Files\Steam"));
+            }
+        }
+        catch { }
+        foreach (var root in roots)
+        {
+            try
+            {
+                if (!Directory.Exists(root)) continue;
+                string apps = Path.Combine(root, "steamapps");
+                if (Directory.Exists(Path.Combine(apps, "common"))) set.Add(root);
+                string vdf = Path.Combine(apps, "libraryfolders.vdf");
+                if (!File.Exists(vdf)) continue;
+                string txt = File.ReadAllText(vdf);
+                foreach (Match m in Regex.Matches(txt, @"""path""\s+""([^""]+)"""))
+                {
+                    string p = m.Groups[1].Value.Replace(@"\\", @"\");
+                    if (Directory.Exists(Path.Combine(p, "steamapps", "common"))) set.Add(p);
+                }
+            }
+            catch { }
+        }
+        _steamLibraries = set.ToList();
+        return _steamLibraries;
+    }
+
+    private static string? FindSteamGameExe(string folder, params string[] exeNames)
+    {
+        foreach (var lib in SteamLibraries())
+        {
+            foreach (var exe in exeNames)
+            {
+                try
+                {
+                    string p = Path.Combine(lib, "steamapps", "common", folder, exe);
+                    if (File.Exists(p)) return p;
+                }
+                catch { }
+            }
+        }
+        return null;
+    }
+
+    private static string? FindSsmsExe()
+    {
+        foreach (var pf in new[] { Env("ProgramFiles"), Env("ProgramFiles(x86)") })
+        {
+            try
+            {
+                if (!Directory.Exists(pf)) continue;
+                foreach (var d in Directory.GetDirectories(pf, "Microsoft SQL Server Management Studio*"))
+                {
+                    string exe = Path.Combine(d, @"Common7\IDE\Ssms.exe");
+                    if (File.Exists(exe)) return exe;
+                    exe = Path.Combine(d, "Ssms.exe");
+                    if (File.Exists(exe)) return exe;
+                }
+            }
+            catch { }
+        }
+        return null;
+    }
+
+    private static string? FindSogouExe()
+    {
+        string root = Path.Combine(Env("ProgramFiles(x86)"), "SogouInput");
+        try
+        {
+            if (Directory.Exists(root))
+            {
+                foreach (var f in Directory.EnumerateFiles(root, "SGTool.exe", SearchOption.AllDirectories)) return f;
+                foreach (var f in Directory.EnumerateFiles(root, "SogouInput.exe", SearchOption.AllDirectories)) return f;
+            }
+        }
+        catch { }
+        return FindExe("SogouInput.exe",
+                   Path.Combine(Env("ProgramFiles(x86)"), @"SogouInput\SGTool.exe"),
+                   Path.Combine(Env("ProgramFiles"), @"SogouInput\SogouInput.exe"))
+               ?? FindInstalledDisplayIcon("搜狗输入法", "Sogou")
+               ?? FindStartMenuExe("搜狗输入法", "Sogou");
     }
 
     private static string? FindExe(string exeName, params string?[] candidates)
@@ -758,7 +1054,7 @@ internal static class UiKit
         return RegistryAppPath(exeName) ?? RegistryUninstall(exeName);
     }
 
-    private static string? AppsFolder(string aumid) => "shell:AppsFolder\\" + aumid;
+    private static string AppsFolder(string aumid) => "shell:AppsFolder\\" + aumid;
 
     private static string? ResolveAppPath(string key)
     {
@@ -778,7 +1074,8 @@ internal static class UiKit
             "steam" => FindExe("steam.exe",
                 Path.Combine(pf86, @"Steam\steam.exe"),
                 Path.Combine(pf, @"Steam\steam.exe"),
-                @"D:\Steam\steam.exe", @"E:\Steam\steam.exe", @"D:\Program Files (x86)\Steam\steam.exe"),
+                @"D:\Steam\steam.exe", @"E:\Steam\steam.exe", @"D:\Program Files (x86)\Steam\steam.exe",
+                @"E:\Program Files (x86)\Steam\steam.exe") ?? FindStartMenuExe("Steam"),
             "wechat" => FindExe("Weixin.exe",
                 Path.Combine(pf, @"Tencent\Weixin\Weixin.exe"),
                 Path.Combine(pf86, @"Tencent\Weixin\Weixin.exe"),
@@ -788,28 +1085,41 @@ internal static class UiKit
                 Path.Combine(pf, @"obs-studio\bin\64bit\obs64.exe"),
                 Path.Combine(pf86, @"obs-studio\bin\64bit\obs64.exe")),
             "premiere" => FindExe("Adobe Premiere Pro.exe",
+                Path.Combine(pf, @"Adobe\Adobe Premiere Pro 2026\Adobe Premiere Pro.exe"),
                 Path.Combine(pf, @"Adobe\Adobe Premiere Pro 2025\Adobe Premiere Pro.exe"),
-                Path.Combine(pf, @"Adobe\Adobe Premiere Pro 2024\Adobe Premiere Pro.exe")),
+                Path.Combine(pf, @"Adobe\Adobe Premiere Pro 2024\Adobe Premiere Pro.exe"))
+                ?? FindStartMenuExe("Premiere Pro") ?? FindInstalledDisplayIcon("Adobe Premiere"),
             "terminal" => null, // 走 UWP AppsFolder，避免命中无图标的 wt.exe 别名
-            "search" => null,   // 走搜索 App 的 AppsFolder，失败则回退放大镜字形
+            "search" => null,   // 走搜索 App 的 AppsFolder，失败则由 Win11 风格放大镜字形兜底（SearchHost.exe 只有通用窗口图标）
             "nvidia" => FindExe("NVIDIA App.exe",
                 Path.Combine(pf, @"NVIDIA Corporation\NVIDIA App\CEF\NVIDIA App.exe"),
                 Path.Combine(pf, @"NVIDIA Corporation\NVIDIA GeForce Experience\NVIDIA GeForce Experience.exe")),
             "amd" => FindExe("RadeonSoftware.exe",
                 Path.Combine(sys, "amdfendrsr.exe"),
                 Path.Combine(pf, @"AMD\CNext\CNext\RadeonSoftware.exe")),
-            "wallpaper" => FindExe("wallpaper32.exe",
-                Path.Combine(pf86, @"Steam\steamapps\common\wallpaper_engine\wallpaper32.exe"),
-                Path.Combine(pf, @"Steam\steamapps\common\wallpaper_engine\wallpaper32.exe")),
+            "wallpaper" => FindSteamGameExe("wallpaper_engine", "wallpaper64.exe", "wallpaper32.exe")
+                ?? FindExe("wallpaper32.exe",
+                    Path.Combine(pf86, @"Steam\steamapps\common\wallpaper_engine\wallpaper32.exe"),
+                    Path.Combine(pf, @"Steam\steamapps\common\wallpaper_engine\wallpaper32.exe"))
+                ?? FindInstalledDisplayIcon("Wallpaper Engine") ?? FindStartMenuExe("Wallpaper Engine"),
             "everything" => FindExe("Everything.exe",
                 Path.Combine(pf, @"Everything\Everything.exe"),
-                Path.Combine(pf86, @"Everything\Everything.exe")),
+                Path.Combine(pf86, @"Everything\Everything.exe"),
+                Path.Combine(lad, @"Programs\Everything\Everything.exe"))
+                ?? FindStartMenuExe("Everything") ?? FindInstalledDisplayIcon("Everything"),
             "onedrive" => FindExe("OneDrive.exe",
+                Path.Combine(lad, @"Microsoft\OneDrive\OneDrive.App.exe"),
                 Path.Combine(lad, @"Microsoft\OneDrive\OneDrive.exe"),
-                Path.Combine(pf, @"Microsoft OneDrive\OneDrive.exe")),
+                Path.Combine(pf, @"Microsoft OneDrive\OneDrive.exe"),
+                Path.Combine(pf86, @"Microsoft OneDrive\OneDrive.exe"),
+                Path.Combine(win, @"System32\OneDriveSetup.exe"))
+                ?? FindStartMenuExe("OneDrive") ?? FindInstalledDisplayIcon("OneDrive"),
             "armoury" => FindExe("ArmouryCrate.exe",
                 Path.Combine(pf86, @"ASUS\ARMOURY CRATE Lite Service\ArmouryCrate.UserSessionHelper.exe"),
-                Path.Combine(pf, @"ASUS\ArmouryCrate\ArmouryCrate.exe")),
+                Path.Combine(pf, @"ASUS\ARMOURY CRATE Lite Service\ArmouryCrate.UserSessionHelper.exe"),
+                Path.Combine(pf, @"ASUS\ArmouryCrate\ArmouryCrate.exe"),
+                Path.Combine(pf86, @"ASUS\ArmouryCrate\ArmouryCrate.exe"))
+                ?? FindStartMenuExe("Armoury Crate", "ARMOURY CRATE") ?? FindInstalledDisplayIcon("Armoury Crate", "ASUS Armoury"),
             "doubao" => FindExe("Doubao.exe",
                 Path.Combine(lad, @"Doubao\Application\Doubao.exe"),
                 Path.Combine(lad, @"Programs\Doubao\Doubao.exe"),
@@ -821,10 +1131,20 @@ internal static class UiKit
                 Path.Combine(pf86, @"ToDesk\ToDesk.exe")),
             "powertoys" => FindExe("PowerToys.exe",
                 Path.Combine(lad, @"PowerToys\PowerToys.exe"),
-                Path.Combine(pf, @"PowerToys\PowerToys.exe")),
-            "sogou" => FindExe("SogouInput.exe",
-                Path.Combine(pf86, @"SogouInput\SogouInput.exe"),
-                Path.Combine(pf, @"SogouInput\SogouInput.exe")),
+                Path.Combine(lad, @"Programs\PowerToys\PowerToys.exe"),
+                Path.Combine(pf, @"PowerToys\PowerToys.exe"))
+                ?? FindStartMenuExe("PowerToys") ?? FindInstalledDisplayIcon("PowerToys"),
+            "sogou" => FindSogouExe(),
+            "sql" or "ssms" or "sqlservr" => FindSsmsExe()
+                ?? FindInstalledDisplayIcon("SQL Server Management Studio", "SQL Server"),
+            "docker" => FindExe("Docker Desktop.exe",
+                Path.Combine(pf, @"Docker\Docker\Docker Desktop.exe"),
+                Path.Combine(lad, @"Programs\Docker\Docker\Docker Desktop.exe"))
+                ?? FindStartMenuExe("Docker Desktop") ?? FindInstalledDisplayIcon("Docker Desktop"),
+            "realtek" => FirstFile(Path.Combine(sys, "RtkAudUService64.exe"),
+                Path.Combine(pf, @"Realtek\Audio\HDA\RtkNGUI64.exe"),
+                Path.Combine(pf86, @"Realtek\Audio\HDA\RtkNGUI64.exe"))
+                ?? FindStartMenuExe("Realtek Audio", "Realtek") ?? FindInstalledDisplayIcon("Realtek", "Realtek High Definition Audio"),
             "settings" => FirstFile(Path.Combine(win, @"ImmersiveControlPanel\SystemSettings.exe")),
             "svchost" or "generic" or "service" or "userapp" => FirstFile(Path.Combine(sys, "svchost.exe"),
                 Path.Combine(win, @"System32\svchost.exe")),
@@ -832,23 +1152,35 @@ internal static class UiKit
         };
     }
 
-    private static string? ResolveAumid(string key) => key switch
+    private static string[] ResolveAumids(string key)
     {
-        "store" => AppsFolder("Microsoft.WindowsStore_8wekyb3d8bbwe!App"),
-        "photos" => AppsFolder("Microsoft.Windows.Photos_8wekyb3d8bbwe!App"),
-        "xbox" => AppsFolder("Microsoft.XboxApp_8wekyb3d8bbwe!Microsoft.XboxApp"),
-        "calc" => AppsFolder("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"),
-        "notepad" => AppsFolder("Microsoft.WindowsNotepad_8wekyb3d8bbwe!App"),
-        "clock" => AppsFolder("Microsoft.WindowsClock_8wekyb3d8bbwe!App"),
-        "paint" => AppsFolder("Microsoft.Paint_8wekyb3d8bbwe!App"),
-        "settings" => AppsFolder("windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel"),
-        "terminal" => AppsFolder("Microsoft.WindowsTerminal_8wekyb3d8bbwe!App"),
-        "search" => AppsFolder("Microsoft.Windows.Search_cw5n1h2txyewy!App"),
-        "media" => AppsFolder("Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic"),
-        "camera" => AppsFolder("Microsoft.WindowsCamera_8wekyb3d8bbwe!App"),
-        "snipping" => AppsFolder("Microsoft.ScreenSketch_8wekyb3d8bbwe!App"),
-        _ => null
-    };
+        string[] ids = key switch
+        {
+            "store" => new[] { "Microsoft.WindowsStore_8wekyb3d8bbwe!App" },
+            "photos" => new[] { "Microsoft.Windows.Photos_8wekyb3d8bbwe!App" },
+            "xbox" => new[]
+            {
+                "Microsoft.GamingApp_8wekyb3d8bbwe!Microsoft.XboxApp",
+                "Microsoft.XboxApp_8wekyb3d8bbwe!Microsoft.XboxApp",
+                "Microsoft.XboxGamingOverlay_8wekyb3d8bbwe!App"
+            },
+            "calc" => new[] { "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App" },
+            "notepad" => new[] { "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App" },
+            "clock" => new[] { "Microsoft.WindowsClock_8wekyb3d8bbwe!App" },
+            "paint" => new[] { "Microsoft.Paint_8wekyb3d8bbwe!App" },
+            "settings" => new[] { "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel" },
+            "terminal" => new[] { "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App" },
+            "search" => new[] { "Microsoft.Windows.Search_cw5n1h2txyewy!App" },
+            "media" => new[] { "Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic" },
+            "camera" => new[] { "Microsoft.WindowsCamera_8wekyb3d8bbwe!App" },
+            "snipping" => new[] { "Microsoft.ScreenSketch_8wekyb3d8bbwe!App" },
+            _ => Array.Empty<string>()
+        };
+        if (ids.Length == 0) return ids;
+        var res = new string[ids.Length];
+        for (int i = 0; i < ids.Length; i++) res[i] = AppsFolder(ids[i]);
+        return res;
+    }
 
     public static Image? GetIcon(string key)
     {
@@ -864,8 +1196,11 @@ internal static class UiKit
                 if (!string.IsNullOrEmpty(path)) img = LoadExeIcon(path);
                 if (img == null)
                 {
-                    string? aumid = ResolveAumid(key);
-                    if (!string.IsNullOrEmpty(aumid)) img = LoadShellImage(aumid);
+                    foreach (var loc in ResolveAumids(key))
+                    {
+                        img = LoadShellImage(loc);
+                        if (img != null) break;
+                    }
                 }
             }
         }
