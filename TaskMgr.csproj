@@ -11,9 +11,9 @@
     <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
-    <Version>1.0.38</Version>
-    <FileVersion>1.0.38.0</FileVersion>
-    <AssemblyVersion>1.0.38.0</AssemblyVersion>
+    <Version>1.0.39</Version>
+    <FileVersion>1.0.39.0</FileVersion>
+    <AssemblyVersion>1.0.39.0</AssemblyVersion>
     <Company>zhaoyuxing</Company>
     <Authors>yumiqiye</Authors>
     <Product>任务管理器</Product>
@@ -27,6 +27,9 @@
     <None Remove="app.ico" />
     <EmbeddedResource Include="app.ico" />
     <EmbeddedResource Include="Resources\app-icon.png" />
+    <EmbeddedResource Include="Resources\docker.png" />
+    <EmbeddedResource Include="Resources\ssms.png" />
+    <EmbeddedResource Include="Resources\wac.png" />
   </ItemGroup>
 
 </Project>

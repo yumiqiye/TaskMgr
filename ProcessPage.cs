@@ -215,8 +215,8 @@ public sealed class ProcessPage : Control
             Add("app", "Windows Terminal", "terminal", 0.2, 0.35, 0.1, 0, 0, C(30, 30, 30), ">_");
             Add("app", "SQL Server Management Studio", "ssms", 0.3, 2.8, 0.2, 0.1, 0, C(169, 29, 34), "SQL");
             Add("app", "Docker Desktop", "docker", 0.6, 4.5, 0.3, 0.3, 0.1, C(13, 183, 237), "D");
-            Add("app", "事件查看器", "generic", 0.1, 0.7, 0.1, 0, 0, C(70, 110, 150), "\uE7BA");
-            Add("app", "性能监视器", "generic", 0.2, 0.5, 0.1, 0, 0, C(38, 140, 92), "\uE9D9");
+            Add("app", "事件查看器", "eventvwr", 0.1, 0.7, 0.1, 0, 0, C(70, 110, 150), "\uE7BA");
+            Add("app", "性能监视器", "perfmon", 0.2, 0.5, 0.1, 0, 0, C(38, 140, 92), "\uE9D9");
         }
         else
         {
@@ -290,11 +290,11 @@ public sealed class ProcessPage : Control
         }
         if (server)
         {
-            Add("bg", "SQL Server Windows NT - 64 Bit", "sqlservr", 0.6, 64.0, 0.8, 0, 0, C(169, 29, 34), "SQL");
-            Add("bg", "SQL Server 代理", "sqlservr", 0, 4.0, 0.1, 0, 0, C(169, 29, 34), "SQL");
-            Add("bg", "vmmem", "docker", 0.35, 13.0, 0.2, 0, 0, C(13, 183, 237), "D");
+            Add("bg", "SQL Server Windows NT - 64 Bit", "generic", 0.6, 64.0, 0.8, 0, 0, C(169, 29, 34), "");
+            Add("bg", "SQL Server 代理", "generic", 0, 4.0, 0.1, 0, 0, C(169, 29, 34), "");
+            Add("bg", "vmmem", "generic", 0.35, 13.0, 0.2, 0, 0, C(13, 183, 237), "");
             Add("bg", "Docker Desktop Backend", "docker", 0.3, 3.0, 0.1, 0.2, 0, C(13, 183, 237), "D");
-            Add("bg", "Windows Admin Center", "generic", 0.1, 0.8, 0, 0.1, 0, C(0, 120, 212));
+            Add("bg", "Windows Admin Center", "wac", 0.1, 0.8, 0, 0.1, 0, C(0, 120, 212));
         }
         if (server)
         {

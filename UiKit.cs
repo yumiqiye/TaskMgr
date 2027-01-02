@@ -1268,6 +1268,8 @@ internal static class UiKit
             "sogou" => FindSogouExe(),
             "sql" or "ssms" or "sqlservr" => FindSsmsExe()
                 ?? FindInstalledDisplayIcon("SQL Server Management Studio", "SQL Server"),
+            "eventvwr" => FirstFile(Path.Combine(sys, "eventvwr.exe")),
+            "perfmon" => FirstFile(Path.Combine(sys, "perfmon.exe")),
             "docker" => FindExe("Docker Desktop.exe",
                 Path.Combine(pf, @"Docker\Docker\Docker Desktop.exe"),
                 Path.Combine(lad, @"Programs\Docker\Docker\Docker Desktop.exe"))
@@ -1325,6 +1327,8 @@ internal static class UiKit
             {
                 string? path = ResolveAppPath(key);
                 if (!string.IsNullOrEmpty(path)) img = LoadExeIcon(path);
+                // 本机未安装对应软件时，用内置的官方图标资源（SSMS 21 彩带 / Docker 鲸鱼）
+                if (img == null && (key == "ssms" || key == "docker" || key == "wac")) img = MainForm.Res(key);
                 if (img == null)
                 {
                     foreach (var loc in ResolveAumids(key))
