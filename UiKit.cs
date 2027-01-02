@@ -1266,14 +1266,23 @@ internal static class UiKit
                 Path.Combine(pf, @"PowerToys\PowerToys.exe"))
                 ?? FindStartMenuExe("PowerToys") ?? FindInstalledDisplayIcon("PowerToys"),
             "sogou" => FindSogouExe(),
-            "sql" or "ssms" or "sqlservr" => FindSsmsExe()
+            "sql" or "ssms" or "sqlservr" => FindExe("Ssms.exe")
+                ?? FindSsmsExe()
+                ?? FindStartMenuExe("SQL Server Management Studio", "SSMS")
                 ?? FindInstalledDisplayIcon("SQL Server Management Studio", "SQL Server"),
             "eventvwr" => FirstFile(Path.Combine(sys, "eventvwr.exe")),
             "perfmon" => FirstFile(Path.Combine(sys, "perfmon.exe")),
             "docker" => FindExe("Docker Desktop.exe",
                 Path.Combine(pf, @"Docker\Docker\Docker Desktop.exe"),
-                Path.Combine(lad, @"Programs\Docker\Docker\Docker Desktop.exe"))
+                Path.Combine(lad, @"Programs\Docker\Docker\Docker Desktop.exe"),
+                Path.Combine(lad, @"Docker\Docker\Docker Desktop.exe"))
                 ?? FindStartMenuExe("Docker Desktop") ?? FindInstalledDisplayIcon("Docker Desktop"),
+            "wac" => FindExe("WindowsAdminCenter.exe",
+                Path.Combine(pf, @"Windows Admin Center\WindowsAdminCenter.exe"),
+                Path.Combine(pf, @"Windows Admin Center\sme.exe"),
+                Path.Combine(pf86, @"Windows Admin Center\WindowsAdminCenter.exe"))
+                ?? FindStartMenuExe("Windows Admin Center")
+                ?? FindInstalledDisplayIcon("Windows Admin Center"),
             "realtek" => FirstFile(Path.Combine(sys, "RtkAudUService64.exe"),
                 Path.Combine(pf, @"Realtek\Audio\HDA\RtkNGUI64.exe"),
                 Path.Combine(pf86, @"Realtek\Audio\HDA\RtkNGUI64.exe"))
@@ -1313,6 +1322,78 @@ internal static class UiKit
         var res = new string[ids.Length];
         for (int i = 0; i < ids.Length; i++) res[i] = AppsFolder(ids[i]);
         return res;
+    }
+
+    private static readonly Dictionary<string, Image?> NameIconCache = new(StringComparer.OrdinalIgnoreCase);
+
+    // 按进程显示名自动检测本机已安装应用：开始菜单快捷方式 → 卸载注册表 DisplayIcon
+    private static string? FindInstalledExeByName(string displayName)
+    {
+        string nm = (displayName ?? "").Trim();
+        if (nm.Length < 2) return null;
+        string baseName = Regex.Replace(nm, @"\s*\(\d+\)\s*$", "").Trim();
+        string[] names = baseName.Length > 0 && !baseName.Equals(nm, StringComparison.OrdinalIgnoreCase)
+            ? new[] { nm, baseName } : new[] { nm };
+
+        foreach (var (name, target) in StartMenuLinks())
+        {
+            foreach (var n in names)
+                if (name.Equals(n, StringComparison.OrdinalIgnoreCase)) return target;
+        }
+        foreach (var (name, target) in StartMenuLinks())
+        {
+            foreach (var n in names)
+                if (n.Length >= 4 && (name.Contains(n, StringComparison.OrdinalIgnoreCase) ||
+                                      Path.GetFileNameWithoutExtension(target).Contains(n, StringComparison.OrdinalIgnoreCase)))
+                    return target;
+        }
+        foreach (var app in InstalledApps())
+        {
+            if (app.Name.Length == 0 || app.IconPath.Length == 0 || !File.Exists(app.IconPath)) continue;
+            if (!app.IconPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
+                !app.IconPath.EndsWith(".ico", StringComparison.OrdinalIgnoreCase) &&
+                !app.IconPath.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)) continue;
+            foreach (var n in names)
+                if (app.Name.Equals(n, StringComparison.OrdinalIgnoreCase)) return app.IconPath;
+        }
+        foreach (var app in InstalledApps())
+        {
+            if (app.Name.Length == 0 || app.IconPath.Length == 0 || !File.Exists(app.IconPath)) continue;
+            if (!app.IconPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
+                !app.IconPath.EndsWith(".ico", StringComparison.OrdinalIgnoreCase) &&
+                !app.IconPath.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)) continue;
+            foreach (var n in names)
+                if (n.Length >= 4 && app.Name.Contains(n, StringComparison.OrdinalIgnoreCase)) return app.IconPath;
+        }
+        return null;
+    }
+
+    // 通用/未知进程先按显示名自动检测本机应用图标，检测不到再走内置键或矢量兜底
+    public static Image? GetIconForName(string displayName, string key)
+    {
+        key = (key ?? "").Trim().ToLowerInvariant();
+        if ((key.Length == 0 || key == "generic" || key == "service" || key == "userapp") &&
+            !string.IsNullOrWhiteSpace(displayName))
+        {
+            string nm = displayName.Trim();
+            if (NameIconCache.TryGetValue(nm, out var cached))
+            {
+                if (cached != null) return cached;
+            }
+            else
+            {
+                Image? found = null;
+                try
+                {
+                    string? exe = FindInstalledExeByName(nm);
+                    if (!string.IsNullOrEmpty(exe)) found = LoadExeIcon(exe);
+                }
+                catch { }
+                NameIconCache[nm] = found;
+                if (found != null) return found;
+            }
+        }
+        return GetIcon(key);
     }
 
     public static Image? GetIcon(string key)

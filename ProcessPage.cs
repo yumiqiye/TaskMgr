@@ -916,7 +916,7 @@ public sealed class ProcessPage : Control
         var rect = new Rectangle(T.P(xDip), T.P(cyDip - 8f), T.P(16f), T.P(16f));
         float cx = xDip + 8f;
         // 统一走 UiKit 的真实高分 Shell 图标（含 UWP / 系统进程），取不到才用手绘/字形回退
-        var img = UiKit.GetIcon(e.IconKey);
+        var img = UiKit.GetIconForName(e.Name, e.IconKey);
         if (img != null)
         {
             var old = g.InterpolationMode;
